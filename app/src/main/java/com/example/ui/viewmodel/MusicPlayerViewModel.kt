@@ -146,8 +146,70 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     val showDuplicatesReview = MutableStateFlow(false)
 
     val connectedAudioDevice = audioEngine.connectedDevice
+    val availableOutputDevices = audioEngine.availableOutputDevices
+    val autoMixEnabled = audioEngine.autoMixEnabled
     val loopStartMs = audioEngine.loopStartMs
     val loopEndMs = audioEngine.loopEndMs
+
+    data class DynamicIslandToast(
+        val id: Long = System.currentTimeMillis(),
+        val title: String,
+        val subtitle: String? = null,
+        val emoji: String = "🎵",
+        val isAccent: Boolean = false
+    )
+
+    private val _dynamicToast = MutableStateFlow<DynamicIslandToast?>(null)
+    val dynamicToast: StateFlow<DynamicIslandToast?> = _dynamicToast.asStateFlow()
+    private var toastDismissJob: Job? = null
+    private var hiddenBufferWarmJob: Job? = null
+
+    fun showDynamicToast(title: String, subtitle: String? = null, emoji: String = "✨", isAccent: Boolean = false) {
+        toastDismissJob?.cancel()
+        val evt = DynamicIslandToast(
+            id = System.currentTimeMillis(),
+            title = title,
+            subtitle = subtitle,
+            emoji = emoji,
+            isAccent = isAccent
+        )
+        _dynamicToast.value = evt
+        toastDismissJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(2700L)
+            if (_dynamicToast.value?.id == evt.id) {
+                _dynamicToast.value = null
+            }
+        }
+    }
+
+    fun dismissDynamicToast() {
+        toastDismissJob?.cancel()
+        _dynamicToast.value = null
+    }
+
+    fun toggleAutoMix() {
+        val next = !audioEngine.autoMixEnabled.value
+        audioEngine.setAutoMixEnabled(next)
+        val isFa = _appSettings.value.language == AppLanguage.PERSIAN
+        showDynamicToast(
+            title = if (isFa) {
+                if (next) "اتومیکس فعال شد" else "اتومیکس خاموش شد"
+            } else {
+                if (next) "AutoMix Enabled" else "AutoMix Off"
+            },
+            subtitle = if (isFa) {
+                if (next) "میکس نرم ۴ ثانیه‌ای بین آهنگ‌ها" else "پخش استاندارد"
+            } else {
+                if (next) "Smooth 4s crossfade active" else "Standard transitions"
+            },
+            emoji = "🎛️",
+            isAccent = next
+        )
+    }
+
+    fun refreshOutputDevices() {
+        audioEngine.refreshAudioOutputDevices()
+    }
 
     fun setAbLoop(startMs: Long?, endMs: Long?) {
         audioEngine.setAbLoop(startMs, endMs)
@@ -376,7 +438,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             }
         }
 
-        // Feature 8: Per-Device Volume Memory Monitor
+        // Feature 8: Per-Device Volume Memory Monitor + Dynamic Island Connection Toast
         viewModelScope.launch {
             audioEngine.connectedDevice.collect { device ->
                 val newName = device?.name ?: "Built-in Speaker"
@@ -391,6 +453,16 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                     )
                     audioEngine.setVolume(restoredVol)
                     _playbackState.update { it.copy(volume = restoredVol) }
+
+                    if (device != null) {
+                        val isFa = _appSettings.value.language == AppLanguage.PERSIAN
+                        showDynamicToast(
+                            title = device.name,
+                            subtitle = if (isFa) "خروجی صدا متصل شد" else "Audio Output Connected",
+                            emoji = if (device.isAirPods) "🎧" else if (device.isBluetooth) "🔊" else "🎧",
+                            isAccent = true
+                        )
+                    }
                 }
                 previousDeviceName = newName
             }
@@ -701,23 +773,37 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             )
         }
 
-        // ۳. شروع بلافاصله پخش صوتی از ثانیه صفر + بافر استریم در پس‌زمینه (حافظه پنهان)
+        // ۳. شروع بلافاصله پخش صوتی از ثانیه صفر؛ تاخیر ۴.۵ ثانیه‌ای برای کش پنهان جهت عدم رقابت با پهنای باند استریم بدون فیلترشکن
+        hiddenBufferWarmJob?.cancel()
         val cachedFile = OnlineCacheHolder.getCachedFileIfPresent(app, effectiveTrack.id)
             ?: OnlineCacheHolder.getStreamBufferFileIfPresent(app, effectiveTrack.id)
         if (cachedFile != null) {
             val localReadyTrack = effectiveTrack.copy(uri = cachedFile.absolutePath)
             audioEngine.playTrack(localReadyTrack, startPositionMs)
         } else {
-            audioEngine.playTrack(effectiveTrack, startPositionMs)
-            if (effectiveTrack.uri.startsWith("http://") || effectiveTrack.uri.startsWith("https://")) {
-                OnlineCacheHolder.warmStreamBufferInBackground(app, effectiveTrack) { bufferedFile ->
-                    if (bufferedFile != null && _playbackState.value.currentTrack?.id == effectiveTrack.id) {
-                        if (audioEngine.status.value == PlayerStatus.ERROR) {
-                            audioEngine.playTrack(
-                                effectiveTrack.copy(uri = bufferedFile.absolutePath),
-                                0L,
-                                autoPlay = _playbackState.value.isPlayWhenReady
-                            )
+            val resolvedTrack = if (effectiveTrack.uri.startsWith("/")) {
+                val resolved = OnlineMusicRepository.resolveWorkerUrl(effectiveTrack.uri)
+                if (resolved.startsWith("http")) effectiveTrack.copy(uri = resolved) else effectiveTrack
+            } else {
+                effectiveTrack
+            }
+            audioEngine.playTrack(resolvedTrack, startPositionMs)
+            if (resolvedTrack.uri.startsWith("http://") || resolvedTrack.uri.startsWith("https://")) {
+                hiddenBufferWarmJob = viewModelScope.launch {
+                    kotlinx.coroutines.delay(4500L)
+                    if (_playbackState.value.currentTrack?.id == resolvedTrack.id &&
+                        audioEngine.status.value == PlayerStatus.PLAYING
+                    ) {
+                        OnlineCacheHolder.warmStreamBufferInBackground(app, resolvedTrack) { bufferedFile ->
+                            if (bufferedFile != null && _playbackState.value.currentTrack?.id == resolvedTrack.id) {
+                                if (audioEngine.status.value == PlayerStatus.ERROR) {
+                                    audioEngine.playTrack(
+                                        resolvedTrack.copy(uri = bufferedFile.absolutePath),
+                                        0L,
+                                        autoPlay = _playbackState.value.isPlayWhenReady
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1055,8 +1141,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun toggleFavorite(track: Track) {
-        val currentLiked = repository.isTrackLiked(track.id, track.isFavorite)
-        val newFavState = !currentLiked
+        val currentFav = track.isFavorite
+        val newFavState = !currentFav
         val cleanTarget = track.id.removePrefix("online_")
         if (_playbackState.value.currentTrack?.id == track.id || _playbackState.value.currentTrack?.id?.removePrefix("online_") == cleanTarget) {
             _playbackState.update {
@@ -1078,10 +1164,19 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             } catch (_: Exception) {
                 if (_playbackState.value.currentTrack?.id == track.id) {
                     _playbackState.update {
-                        it.copy(currentTrack = it.currentTrack?.copy(isFavorite = currentLiked))
+                        it.copy(currentTrack = it.currentTrack?.copy(isFavorite = currentFav))
                     }
                 }
             }
+        }
+    }
+
+    fun toggleLikedPlaylist(track: Track, onResult: ((Boolean) -> Unit)? = null) {
+        viewModelScope.launch {
+            try {
+                val added = repository.toggleTrackInLikedPlaylist(track)
+                onResult?.invoke(added)
+            } catch (_: Exception) {}
         }
     }
 
@@ -1160,6 +1255,12 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             shuffledQueue = q
         }
         _playbackState.update { it.copy(queue = q) }
+        val isFa = _appSettings.value.language == AppLanguage.PERSIAN
+        showDynamicToast(
+            title = if (isFa) "پخش بعدی تنظیم شد" else "Playing Next",
+            subtitle = track.title,
+            emoji = "⏭️"
+        )
     }
 
     fun addToQueue(track: Track) {
@@ -1174,6 +1275,12 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             shuffledQueue = q
         }
         _playbackState.update { it.copy(queue = q) }
+        val isFa = _appSettings.value.language == AppLanguage.PERSIAN
+        showDynamicToast(
+            title = if (isFa) "به صف پخش اضافه شد" else "Added to Queue",
+            subtitle = track.title,
+            emoji = "🎶"
+        )
     }
 
     fun removeFromQueue(index: Int) {

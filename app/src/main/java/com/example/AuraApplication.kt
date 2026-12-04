@@ -32,20 +32,8 @@ class AuraApplication : Application(), ImageLoaderFactory {
     val entitlementManager by lazy { com.example.monetization.EntitlementManager.getInstance(this) }
 
     val globalImageLoader: ImageLoader by lazy {
-        val dispatcher = Dispatcher().apply {
-            maxRequests = 8
-            maxRequestsPerHost = 4
-        }
-        val okHttpClient = OkHttpClient.Builder()
-            .dispatcher(dispatcher)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
-
         ImageLoader.Builder(this)
-            .okHttpClient(okHttpClient)
+            .okHttpClient(com.example.network.CloudflareNetworkStack.imageClient)
             .respectCacheHeaders(false)
             .allowRgb565(true)
             .bitmapConfig(Bitmap.Config.RGB_565)

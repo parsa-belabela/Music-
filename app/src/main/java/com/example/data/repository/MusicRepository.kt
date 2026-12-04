@@ -546,19 +546,31 @@ class MusicRepository(
     }
 
     suspend fun toggleTrackFavorite(track: Track): Boolean = withContext(Dispatchers.IO) {
-        val currentlyLiked = isTrackLiked(track.id, track.isFavorite)
+        val dbTrack = musicDao.getTrackById(track.id)
+        val currentlyFav = dbTrack?.isFavorite ?: track.isFavorite
+        val nextFav = !currentlyFav
+        val cleanId = track.id.removePrefix("online_")
+        val altId = "online_$cleanId"
+
+        if (dbTrack == null) {
+            musicDao.insertTrack(track.copy(isFavorite = nextFav))
+        } else {
+            musicDao.setFavorite(track.id, nextFav)
+        }
+        if (track.id != cleanId) musicDao.setFavorite(cleanId, nextFav)
+        if (track.id != altId) musicDao.setFavorite(altId, nextFav)
+
+        nextFav
+    }
+
+    suspend fun toggleTrackInLikedPlaylist(track: Track): Boolean = withContext(Dispatchers.IO) {
+        val currentlyLiked = LikedTracksStore.isLiked(context, track.id)
         val nextLiked = !currentlyLiked
         val cleanId = track.id.removePrefix("online_")
         val altId = "online_$cleanId"
 
-        musicDao.setFavorite(track.id, nextLiked)
-        if (track.id != cleanId) musicDao.setFavorite(cleanId, nextLiked)
-        if (track.id != altId) musicDao.setFavorite(altId, nextLiked)
+        LikedTracksStore.setLiked(context, track, nextLiked)
 
-        val enrichedTrack = track.copy(isFavorite = nextLiked)
-        LikedTracksStore.setLiked(context, enrichedTrack, nextLiked)
-
-        // Automatically create or update "My Liked Music" playlist
         val existingPlaylist = musicDao.getPlaylistById(LikedTracksStore.MY_LIKED_PLAYLIST_ID)
         if (nextLiked) {
             val currentIds = existingPlaylist?.trackIds ?: emptyList()
@@ -567,7 +579,7 @@ class MusicRepository(
             val updatedPlaylist = Playlist(
                 id = LikedTracksStore.MY_LIKED_PLAYLIST_ID,
                 name = existingPlaylist?.name?.takeIf { it.isNotBlank() } ?: LikedTracksStore.MY_LIKED_PLAYLIST_NAME,
-                description = existingPlaylist?.description?.takeIf { it.isNotBlank() } ?: "Your favorite liked songs",
+                description = existingPlaylist?.description?.takeIf { it.isNotBlank() } ?: "Your liked songs",
                 trackIds = updatedIds,
                 createdAt = existingPlaylist?.createdAt ?: System.currentTimeMillis()
             )

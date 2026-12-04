@@ -3,33 +3,46 @@ package com.example.ui.screens
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AppLanguage
+import com.example.data.model.PlayerStatus
 import com.example.ui.components.*
+import com.example.ui.theme.AppleMusicCrimson
+import com.example.ui.theme.GlassThickness
+import com.example.ui.theme.LiquidMotion
 import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.liquidGlass
 import com.example.ui.viewmodel.MusicPlayerViewModel
 import com.example.util.Localization
 import kotlinx.coroutines.launch
@@ -50,6 +63,7 @@ fun MainScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
 
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val palette by viewModel.activePalette.collectAsStateWithLifecycle()
@@ -62,7 +76,6 @@ fun MainScreen(
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val currentLyrics by viewModel.currentLyrics.collectAsStateWithLifecycle()
     val currentAudioProfile by viewModel.currentTrackAudioProfile.collectAsStateWithLifecycle()
-    val livePositionMs by viewModel.currentPositionMs.collectAsStateWithLifecycle()
 
     val timeSlotTracks by viewModel.timeSlotTracks.collectAsStateWithLifecycle()
     val onlineTrendingTracks by viewModel.onlineTrendingTracks.collectAsStateWithLifecycle()
@@ -88,6 +101,9 @@ fun MainScreen(
     val showSleepTimer by viewModel.showSleepTimer.collectAsStateWithLifecycle()
     val editingTrackMetadata by viewModel.editingTrackMetadata.collectAsStateWithLifecycle()
     val connectedDevice by viewModel.connectedAudioDevice.collectAsStateWithLifecycle()
+    val availableOutputDevices by viewModel.availableOutputDevices.collectAsStateWithLifecycle()
+    val autoMixEnabled by viewModel.autoMixEnabled.collectAsStateWithLifecycle()
+    val dynamicToast by viewModel.dynamicToast.collectAsStateWithLifecycle()
     val loopStartMs by viewModel.loopStartMs.collectAsStateWithLifecycle()
     val loopEndMs by viewModel.loopEndMs.collectAsStateWithLifecycle()
     val showShareCard by viewModel.showShareCard.collectAsStateWithLifecycle()
@@ -96,11 +112,23 @@ fun MainScreen(
 
     var showVipPaywallForFeature by remember { mutableStateOf<String?>(null) }
     var showAchievementsDialog by remember { mutableStateOf(false) }
+    var showAudioOutputSheet by remember { mutableStateOf(false) }
     var achievementItems by remember { mutableStateOf<List<com.example.monetization.AchievementItem>>(emptyList()) }
     val coroutineScope = rememberCoroutineScope()
 
-    var currentTab by remember { mutableStateOf(MainTab.HOME) }
+    var currentTab by remember { mutableStateOf(MainTab.LIBRARY) }
+    val tabBackStack = remember { mutableStateListOf<MainTab>() }
+    val navigateToTab: (MainTab) -> Unit = { target ->
+        if (target != currentTab) {
+            tabBackStack.remove(target)
+            tabBackStack.add(currentTab)
+            if (tabBackStack.size > 12) tabBackStack.removeAt(0)
+            currentTab = target
+        }
+    }
     val lang = appSettings.language
+    val isFa = lang == AppLanguage.PERSIAN
+    val accentColor = AppleMusicCrimson
 
     val openAchievementsAction: () -> Unit = {
         coroutineScope.launch {
@@ -116,9 +144,10 @@ fun MainScreen(
     }
 
     BackHandler(
-        enabled = showVipPaywallForFeature != null || showAchievementsDialog || isNowPlayingExpanded || showLyricsEditor || showEqualizer || showQueue || showSleepTimer || showHearingProfileTest || showDuplicatesReview || editingTrackMetadata != null || showShareCard != null || currentTab != MainTab.HOME
+        enabled = showAudioOutputSheet || showVipPaywallForFeature != null || showAchievementsDialog || isNowPlayingExpanded || showLyricsEditor || showEqualizer || showQueue || showSleepTimer || showHearingProfileTest || showDuplicatesReview || editingTrackMetadata != null || showShareCard != null || tabBackStack.isNotEmpty() || currentTab != MainTab.HOME
     ) {
         when {
+            showAudioOutputSheet -> showAudioOutputSheet = false
             showVipPaywallForFeature != null -> showVipPaywallForFeature = null
             showAchievementsDialog -> showAchievementsDialog = false
             showShareCard != null -> viewModel.dismissShareCard()
@@ -130,342 +159,444 @@ fun MainScreen(
             showSleepTimer -> viewModel.showSleepTimer.value = false
             editingTrackMetadata != null -> viewModel.editingTrackMetadata.value = null
             isNowPlayingExpanded -> viewModel.isNowPlayingExpanded.value = false
+            tabBackStack.isNotEmpty() -> {
+                currentTab = tabBackStack.removeAt(tabBackStack.lastIndex)
+            }
             currentTab != MainTab.HOME -> currentTab = MainTab.HOME
         }
     }
 
-    CompositionLocalProvider(LocalAppTheme provides appSettings.theme) {
-        Box(modifier = modifier.fillMaxSize()) {
-            ModernAuroraMotionBackground(
-                palette = palette,
-                appTheme = appSettings.theme,
-                energyBoostProvider = { viewModel.analysisData.value.haloExpansion },
-                modifier = Modifier.fillMaxSize()
+    CompositionLocalProvider(
+        LocalAppTheme provides appSettings.theme,
+        LocalLayoutDirection provides if (isFa) LayoutDirection.Rtl else LayoutDirection.Ltr
+    ) {
+        BoxWithConstraints(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        ) {
+            val isExpandedScreen = maxWidth >= 720.dp
+
+            // Subtle ambient top edge aura over Pure OLED Obsidian (#000000)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to (if (palette.isMonochrome) AppleMusicCrimson else palette.primary).copy(alpha = 0.09f),
+                                0.28f to Color.Black,
+                                1.0f to Color.Black
+                            )
+                        )
+                    )
             )
 
-            Scaffold(
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                bottomBar = {
-                    if (!isNowPlayingExpanded) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    Brush.verticalGradient(
-                                        colorStops = arrayOf(
-                                            0.0f to Color.Transparent,
-                                            0.28f to Color(0xD9121212),
-                                            1.0f to Color(0xFF0A0A0A)
-                                        )
-                                    )
-                                )
-                                .navigationBarsPadding()
-                        ) {
-                            if (playbackState.currentTrack != null) {
-                                MiniPlayer(
-                                    playbackState = playbackState,
-                                    palette = palette,
-                                    onTogglePlay = { viewModel.togglePlayPause() },
-                                    onNext = { viewModel.nextTrack() },
-                                    onPrevious = { viewModel.previousTrack() },
-                                    onExpandNowPlaying = { viewModel.isNowPlayingExpanded.value = true },
-                                    connectedDevice = connectedDevice,
-                                    analysisDataProvider = { viewModel.analysisData.value },
-                                    currentPositionProvider = { viewModel.currentPositionMs.value },
-                                    onSeekTo = { viewModel.seekTo(it) }
-                                )
-                            }
-
-                            // Spotify-Architecture Flat Bottom Navigation Bar
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(58.dp)
-                                    .padding(horizontal = 4.dp)
-                                    .testTag("main_navigation_bar"),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                SpotifyNavBarItem(
-                                    selected = currentTab == MainTab.HOME,
-                                    selectedIcon = Icons.Filled.Home,
-                                    unselectedIcon = Icons.Outlined.Home,
-                                    label = Localization.getString("home", lang),
-                                    onClick = { currentTab = MainTab.HOME },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                SpotifyNavBarItem(
-                                    selected = currentTab == MainTab.SEARCH,
-                                    selectedIcon = Icons.Filled.Search,
-                                    unselectedIcon = Icons.Outlined.Search,
-                                    label = Localization.getString("search", lang),
-                                    onClick = { currentTab = MainTab.SEARCH },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                SpotifyNavBarItem(
-                                    selected = currentTab == MainTab.LIBRARY,
-                                    selectedIcon = Icons.Filled.LibraryMusic,
-                                    unselectedIcon = Icons.Outlined.LibraryMusic,
-                                    label = Localization.getString("library", lang),
-                                    onClick = { currentTab = MainTab.LIBRARY },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                SpotifyNavBarItem(
-                                    selected = currentTab == MainTab.PLAYLISTS,
-                                    selectedIcon = Icons.Filled.QueueMusic,
-                                    unselectedIcon = Icons.Outlined.QueueMusic,
-                                    label = Localization.getString("playlists", lang),
-                                    onClick = { currentTab = MainTab.PLAYLISTS },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                SpotifyNavBarItem(
-                                    selected = currentTab == MainTab.WRAPPED,
-                                    selectedIcon = Icons.Filled.BarChart,
-                                    unselectedIcon = Icons.Outlined.BarChart,
-                                    label = Localization.getString("wrapped", lang),
-                                    onClick = { currentTab = MainTab.WRAPPED },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                SpotifyNavBarItem(
-                                    selected = currentTab == MainTab.SETTINGS,
-                                    selectedIcon = Icons.Filled.Settings,
-                                    unselectedIcon = Icons.Outlined.Settings,
-                                    label = Localization.getString("settings", lang),
-                                    onClick = { currentTab = MainTab.SETTINGS },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-                },
-                containerColor = Color.Transparent
-            ) { paddingValues ->
-                val bottomBarPadding = paddingValues.calculateBottomPadding()
-
-                when (currentTab) {
-                    MainTab.HOME -> {
-                        HomeScreen(
-                            playbackState = playbackState,
-                            allTracks = allTracks,
-                            recentlyPlayed = recentlyPlayed,
-                            favoriteTracks = favoriteTracks,
-                            palette = palette,
-                            appSettings = appSettings,
-                            onPlayTrack = { track, list ->
-                                viewModel.playTrack(track, list)
-                            },
-                            onTogglePlay = { viewModel.togglePlayPause() },
-                            onOpenLibrary = { currentTab = MainTab.LIBRARY },
-                            onOpenWrapped = { currentTab = MainTab.WRAPPED },
-                            onExpandNowPlaying = { viewModel.isNowPlayingExpanded.value = true },
-                            timeSlotTracks = timeSlotTracks,
-                            onThisDayHighlight = onThisDayHighlight,
-                            weeklyRecapStats = weeklyRecapStats,
-                            didRestoreSession = didRestoreSession,
-                            duplicateCount = duplicateGroups.sumOf { it.losers.size },
-                            onOpenDuplicatesReview = { viewModel.showDuplicatesReview.value = true },
-                            currentPositionProvider = { viewModel.currentPositionMs.value },
-                            onSeekTo = { viewModel.seekTo(it) },
-                            onToggleGymMode = { viewModel.toggleGymMode() },
-                            onlineTrendingTracks = onlineTrendingTracks,
-                            selectedTrendingMode = selectedTrendingMode,
-                            isLoadingOnlineRecommendations = isLoadingOnlineRecommendations,
-                            userTopArtists = userTopArtists,
-                            onlineRecentTracks = onlineRecentTracks,
-                            onSelectTrendingMode = { viewModel.selectTrendingMode(it) },
-                            onRefreshOnlineRecommendations = { viewModel.refreshOnlineRecommendations() },
-                            onDownloadTrack = { viewModel.downloadTrackToDeviceLibrary(it) },
-                            bottomPadding = bottomBarPadding,
-                            modifier = Modifier.statusBarsPadding()
-                        )
-                    }
-                    MainTab.SEARCH -> {
-                        SearchScreen(
-                            tracks = allTracks,
-                            playlists = playlists,
-                            playbackState = playbackState,
-                            palette = palette,
-                            appSettings = appSettings,
-                            onPlayTrack = { track, list ->
-                                viewModel.playTrack(track, list)
-                            },
-                            onPlayNext = { viewModel.playNextInQueue(it) },
-                            onAddToQueue = { viewModel.addToQueue(it) },
-                            onToggleFavorite = { viewModel.toggleFavorite(it) },
-                            onDownloadTrack = { viewModel.downloadTrackToDeviceLibrary(it) },
-                            onPauseOfflinePlayer = { viewModel.pause() },
-                            bottomPadding = bottomBarPadding,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    MainTab.LIBRARY -> {
-                        LibraryScreen(
-                            tracks = allTracks,
-                            playlists = playlists,
-                            playbackState = playbackState,
-                            palette = palette,
-                            settings = appSettings,
-                            onPlayTrack = { track, list ->
-                                viewModel.playTrack(track, list)
-                            },
-                            onPlayNext = { viewModel.playNextInQueue(it) },
-                            onAddToQueue = { viewModel.addToQueue(it) },
-                            onToggleFavorite = { viewModel.toggleFavorite(it) },
-                            onAddToPlaylist = { pl, trk -> viewModel.addTrackToPlaylist(pl.id, trk.id) },
-                            onEditMetadata = { viewModel.editingTrackMetadata.value = it },
-                            onDeleteTrack = { viewModel.deleteTrack(it) },
-                            onRescanMedia = {
-                                viewModel.scanDeviceLibrary { count ->
-                                    Toast.makeText(context, "Scanned $count tracks", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            onCreatePlaylist = { name -> viewModel.createPlaylist(name) },
-                            onCreatePlaylistWithTracks = { name, trackList -> viewModel.createPlaylistWithTracks(name, trackList) },
-                            onDeletePlaylist = { id -> viewModel.deletePlaylist(id) },
-                            onRemoveTrackFromPlaylist = { plId, trkId -> viewModel.removeTrackFromPlaylist(plId, trkId) },
-                            onShareTrack = { track -> viewModel.showShareCard(track) },
-                            isScanningMedia = isScanningMedia,
-                            bottomPadding = bottomBarPadding,
-                            modifier = Modifier.statusBarsPadding()
-                        )
-                    }
-                    MainTab.WRAPPED -> {
-                        LaunchedEffect(Unit) {
-                            viewModel.refreshWrappedPeriods()
-                        }
-                        WrappedScreen(
-                            appSettings = appSettings,
-                            palette = palette,
-                            periods = wrappedPeriods,
-                            selectedPeriod = selectedWrappedPeriod,
-                            wrappedStats = wrappedStats,
-                            onSelectPeriod = { viewModel.selectWrappedPeriod(it) },
-                            onPlayTrackById = { trackId ->
-                                val onlineTaste = try {
-                                    com.example.OnlineTasteEngine.getRecentOnlineTracks(context)
-                                } catch (_: Exception) {
-                                    emptyList()
-                                }
-                                val onlineMem = try {
-                                    com.example.OnlineMusicRepository.getMemoryCachedAppTracks()
-                                } catch (_: Exception) {
-                                    emptyList()
-                                }
-                                val combined = (allTracks + onlineTaste + onlineMem).distinctBy { it.id }
-                                combined.firstOrNull { it.id == trackId }?.let { target ->
-                                    viewModel.playTrack(target, combined)
-                                }
-                            },
-                            bottomPadding = bottomBarPadding,
-                            modifier = Modifier.statusBarsPadding()
-                        )
-                    }
-                    MainTab.PLAYLISTS -> {
-                        PlaylistsScreen(
-                            playlists = playlists,
-                            allTracks = allTracks,
-                            favoriteTracks = favoriteTracks,
-                            mostPlayedTracks = mostPlayed,
-                            recentlyAddedTracks = recentlyAdded,
-                            palette = palette,
-                            settings = appSettings,
-                            onCreatePlaylist = { name -> viewModel.createPlaylist(name) },
-                            onCreatePlaylistWithTracks = { name, trackIds -> viewModel.createPlaylistWithTracks(name, trackIds) },
-                            onAddTracksToPlaylist = { plId, trackIds -> viewModel.addTracksToPlaylist(plId, trackIds) },
-                            onRenamePlaylist = { plId, newName -> viewModel.renamePlaylist(plId, newName) },
-                            onDeletePlaylist = { id -> viewModel.deletePlaylist(id) },
-                            onRemoveTrackFromPlaylist = { plId, trkId -> viewModel.removeTrackFromPlaylist(plId, trkId) },
-                            onPlayTrack = { trk, list -> viewModel.playTrack(trk, list) },
-                            onPlayTrackList = { list ->
-                                list.firstOrNull()?.let { viewModel.playTrack(it, list) }
-                            },
-                            bottomPadding = bottomBarPadding,
-                            modifier = Modifier.statusBarsPadding()
-                        )
-                    }
-                    MainTab.SETTINGS -> {
-                        SettingsScreen(
-                            settings = appSettings,
-                            palette = palette,
-                            onUpdateSettings = { viewModel.updateSettings(it) },
-                            onSetPreset = { viewModel.setVisualizerPreset(it) },
-                            onExportBackup = { viewModel.exportBackupJson() },
-                            onImportBackup = { viewModel.importBackupJson(it) },
-                            onRescanLibrary = {
-                                viewModel.scanDeviceLibrary { count ->
-                                    Toast.makeText(context, "Rescanned $count tracks", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            onClearPlaybackHistory = { viewModel.clearPlaybackHistory() },
-                            onOpenEqualizer = { viewModel.showEqualizer.value = true },
-                            unlockedStyles = unlockedStyles,
-                            onOpenHearingProfileTest = { viewModel.showHearingProfileTest.value = true },
-                            onOpenDuplicatesReview = {
-                                viewModel.checkDuplicates()
-                            },
-                            onSelectNowPlayingStyle = { styleId -> viewModel.selectNowPlayingStyle(styleId) },
-                            onOpenVipPaywall = { featureId -> showVipPaywallForFeature = featureId ?: "vip_general" },
-                            onOpenAchievements = openAchievementsAction,
-                            bottomPadding = bottomBarPadding,
-                            modifier = Modifier.statusBarsPadding()
-                        )
-                    }
-                }
-
-                // Smooth Spotify-style slide-up transition for Full NowPlayingScreen
-                AnimatedVisibility(
-                    visible = isNowPlayingExpanded && playbackState.currentTrack != null,
-                    enter = slideInVertically(
-                        initialOffsetY = { it },
-                        animationSpec = tween(320, easing = FastOutSlowInEasing)
-                    ) + fadeIn(tween(220)),
-                    exit = slideOutVertically(
-                        targetOffsetY = { it },
-                        animationSpec = tween(280, easing = FastOutSlowInEasing)
-                    ) + fadeOut(tween(200))
-                ) {
-                    NowPlayingScreen(
-                        playbackState = playbackState,
-                        palette = palette,
-                        currentLyrics = currentLyrics,
-                        appSettings = appSettings,
-                        analysisDataProvider = { viewModel.analysisData.value },
-                        currentPositionProvider = { viewModel.currentPositionMs.value },
-                        audioProfile = currentAudioProfile,
-                        onCollapse = { viewModel.isNowPlayingExpanded.value = false },
-                        onTogglePlay = { viewModel.togglePlayPause() },
-                        onNext = { viewModel.nextTrack() },
-                        onPrevious = { viewModel.previousTrack() },
-                        onSeekTo = { viewModel.seekTo(it) },
-                        onToggleFavorite = { viewModel.toggleFavorite(it) },
-                        onToggleShuffle = { viewModel.toggleShuffle() },
-                        onCycleShuffleMode = { viewModel.toggleShuffle() },
-                        onCycleRepeat = { viewModel.cycleRepeatMode() },
-                        onOpenLyricsEditor = { viewModel.showLyricsEditor.value = true },
-                        onOpenEqualizer = { viewModel.showEqualizer.value = true },
-                        onOpenQueue = { viewModel.showQueue.value = true },
-                        onSelectVisualizerMode = { viewModel.setVisualizerMode(it) },
-                        onOpenSleepTimer = { viewModel.showSleepTimer.value = true },
-                        onOpenMetadataEditor = { viewModel.editingTrackMetadata.value = it },
-                        onOpenHearingCalibration = { viewModel.showHearingProfileTest.value = true },
-                        onOpenVipPaywall = { featureId -> showVipPaywallForFeature = featureId ?: "vip_general" },
-                        onSelectNowPlayingStyle = { styleId ->
-                            viewModel.updateSettings(appSettings.copy(selectedNowPlayingStyle = styleId))
+            Row(modifier = Modifier.fillMaxSize()) {
+                // Adaptive Floating Liquid Glass Sidebar Rail on Tablets/Foldables
+                if (isExpandedScreen && !isNowPlayingExpanded) {
+                    LiquidGlassSideRail(
+                        currentTab = currentTab,
+                        lang = lang,
+                        accentColor = accentColor,
+                        onSelectTab = { tab ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            navigateToTab(tab)
                         },
-                        onUpdateTrackArtwork = { trk, artworkUri ->
-                            viewModel.updateTrackArtwork(trk, artworkUri)
-                        },
-                        connectedDevice = connectedDevice,
-                        onShareSong = { trk -> viewModel.showShareCard(trk) },
-                        onPlaybackSpeedChange = { speed -> viewModel.setPlaybackSpeed(speed) },
-                        loopStartMs = loopStartMs,
-                        loopEndMs = loopEndMs,
-                        onSetAbLoop = { a, b -> viewModel.setAbLoop(a, b) },
-                        onClearAbLoop = { viewModel.clearAbLoop() },
-                        onDownloadTrack = { trk -> viewModel.downloadTrackToDeviceLibrary(trk) }
+                        modifier = Modifier
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .padding(start = 12.dp, top = 12.dp, bottom = 12.dp)
                     )
                 }
+
+                Scaffold(
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    bottomBar = {
+                        if (!isNowPlayingExpanded) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colorStops = arrayOf(
+                                                0.0f to Color.Transparent,
+                                                0.40f to Color(0xB8000000),
+                                                1.0f to Color(0xF5000000)
+                                            )
+                                        )
+                                    )
+                                    .navigationBarsPadding()
+                                    .padding(bottom = 8.dp)
+                            ) {
+                                // Floating Liquid Glass Mini-Player Pill
+                                if (playbackState.currentTrack != null) {
+                                    MiniPlayer(
+                                        playbackState = playbackState,
+                                        palette = palette,
+                                        onTogglePlay = { viewModel.togglePlayPause() },
+                                        onNext = { viewModel.nextTrack() },
+                                        onPrevious = { viewModel.previousTrack() },
+                                        onExpandNowPlaying = { viewModel.isNowPlayingExpanded.value = true },
+                                        connectedDevice = connectedDevice,
+                                        analysisDataProvider = { viewModel.analysisData.value },
+                                        currentPositionProvider = { viewModel.currentPositionMs.value },
+                                        onSeekTo = { viewModel.seekTo(it) }
+                                    )
+                                }
+
+                                // iOS 26 6-Tab Floating Liquid Glass Navigation Bar (Image 1 Exact Order)
+                                if (!isExpandedScreen) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    LiquidGlassFloatingBottomChrome(
+                                        currentTab = currentTab,
+                                        lang = lang,
+                                        accentColor = accentColor,
+                                        onSelectTab = { tab ->
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            navigateToTab(tab)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    containerColor = Color.Transparent,
+                    modifier = Modifier.weight(1f)
+                ) { paddingValues ->
+                    val bottomBarPadding = paddingValues.calculateBottomPadding()
+
+                    when (currentTab) {
+                        MainTab.HOME -> {
+                            HomeScreen(
+                                playbackState = playbackState,
+                                allTracks = allTracks,
+                                recentlyPlayed = recentlyPlayed,
+                                favoriteTracks = favoriteTracks,
+                                palette = palette,
+                                appSettings = appSettings,
+                                onPlayTrack = { track, list ->
+                                    viewModel.playTrack(track, list)
+                                },
+                                onTogglePlay = { viewModel.togglePlayPause() },
+                                onOpenLibrary = { navigateToTab(MainTab.LIBRARY) },
+                                onOpenWrapped = { navigateToTab(MainTab.WRAPPED) },
+                                onExpandNowPlaying = { viewModel.isNowPlayingExpanded.value = true },
+                                timeSlotTracks = timeSlotTracks,
+                                onThisDayHighlight = onThisDayHighlight,
+                                weeklyRecapStats = weeklyRecapStats,
+                                didRestoreSession = didRestoreSession,
+                                duplicateCount = duplicateGroups.sumOf { it.losers.size },
+                                onOpenDuplicatesReview = { viewModel.showDuplicatesReview.value = true },
+                                currentPositionProvider = { viewModel.currentPositionMs.value },
+                                onSeekTo = { viewModel.seekTo(it) },
+                                onToggleGymMode = { viewModel.toggleGymMode() },
+                                onlineTrendingTracks = onlineTrendingTracks,
+                                selectedTrendingMode = selectedTrendingMode,
+                                isLoadingOnlineRecommendations = isLoadingOnlineRecommendations,
+                                userTopArtists = userTopArtists,
+                                onlineRecentTracks = onlineRecentTracks,
+                                onSelectTrendingMode = { viewModel.selectTrendingMode(it) },
+                                onRefreshOnlineRecommendations = { viewModel.refreshOnlineRecommendations() },
+                                onDownloadTrack = { viewModel.downloadTrackToDeviceLibrary(it) },
+                                bottomPadding = bottomBarPadding,
+                                modifier = Modifier.statusBarsPadding()
+                            )
+                        }
+                        MainTab.SEARCH -> {
+                            SearchScreen(
+                                tracks = allTracks,
+                                playlists = playlists,
+                                playbackState = playbackState,
+                                palette = palette,
+                                appSettings = appSettings,
+                                onPlayTrack = { track, list ->
+                                    viewModel.playTrack(track, list)
+                                },
+                                onPlayNext = { viewModel.playNextInQueue(it) },
+                                onAddToQueue = { viewModel.addToQueue(it) },
+                                onToggleFavorite = { viewModel.toggleFavorite(it) },
+                                onDownloadTrack = { viewModel.downloadTrackToDeviceLibrary(it) },
+                                onPauseOfflinePlayer = { viewModel.pause() },
+                                bottomPadding = bottomBarPadding,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        MainTab.LIBRARY -> {
+                            LibraryScreen(
+                                tracks = allTracks,
+                                playlists = playlists,
+                                playbackState = playbackState,
+                                palette = palette,
+                                settings = appSettings,
+                                onPlayTrack = { track, list ->
+                                    viewModel.playTrack(track, list)
+                                },
+                                onPlayNext = { viewModel.playNextInQueue(it) },
+                                onAddToQueue = { viewModel.addToQueue(it) },
+                                onToggleFavorite = { viewModel.toggleFavorite(it) },
+                                onAddToPlaylist = { pl, trk ->
+                                    viewModel.addTrackToPlaylist(pl.id, trk.id)
+                                    viewModel.showDynamicToast(
+                                        title = if (isFa) "به پلی‌لیست اضافه شد" else "Added to Playlist",
+                                        subtitle = "${trk.title} • ${pl.name}",
+                                        emoji = "queue",
+                                        isAccent = true
+                                    )
+                                },
+                                onEditMetadata = { viewModel.editingTrackMetadata.value = it },
+                                onDeleteTrack = { viewModel.deleteTrack(it) },
+                                onRescanMedia = {
+                                    viewModel.scanDeviceLibrary { count ->
+                                        viewModel.showDynamicToast(
+                                            title = if (isFa) "آرشیو بروزرسانی شد" else "Library Updated",
+                                            subtitle = if (isFa) "$count آهنگ شناسایی شد" else "Scanned $count tracks",
+                                            emoji = "spark",
+                                            isAccent = true
+                                        )
+                                    }
+                                },
+                                onCreatePlaylist = { name -> viewModel.createPlaylist(name) },
+                                onCreatePlaylistWithTracks = { name, trackList -> viewModel.createPlaylistWithTracks(name, trackList) },
+                                onDeletePlaylist = { id -> viewModel.deletePlaylist(id) },
+                                onRemoveTrackFromPlaylist = { plId, trkId -> viewModel.removeTrackFromPlaylist(plId, trkId) },
+                                onShareTrack = { track -> viewModel.showShareCard(track) },
+                                isScanningMedia = isScanningMedia,
+                                bottomPadding = bottomBarPadding,
+                                modifier = Modifier.statusBarsPadding()
+                            )
+                        }
+                        MainTab.WRAPPED -> {
+                            LaunchedEffect(Unit) {
+                                viewModel.refreshWrappedPeriods()
+                            }
+                            WrappedScreen(
+                                appSettings = appSettings,
+                                palette = palette,
+                                periods = wrappedPeriods,
+                                selectedPeriod = selectedWrappedPeriod,
+                                wrappedStats = wrappedStats,
+                                onSelectPeriod = { viewModel.selectWrappedPeriod(it) },
+                                onPlayTrackById = { trackId ->
+                                    val onlineTaste = try {
+                                        com.example.OnlineTasteEngine.getRecentOnlineTracks(context)
+                                    } catch (_: Exception) {
+                                        emptyList()
+                                    }
+                                    val onlineMem = try {
+                                        com.example.OnlineMusicRepository.getMemoryCachedAppTracks()
+                                    } catch (_: Exception) {
+                                        emptyList()
+                                    }
+                                    val combined = (allTracks + onlineTaste + onlineMem).distinctBy { it.id }
+                                    combined.firstOrNull { it.id == trackId }?.let { target ->
+                                        viewModel.playTrack(target, combined)
+                                    }
+                                },
+                                currentPlayingTrackId = playbackState.currentTrack?.id,
+                                isAudioPlaying = playbackState.status == PlayerStatus.PLAYING,
+                                onPauseAudio = { viewModel.pause() },
+                                onPlayTrackIds = { trackIds ->
+                                    val onlineTaste = try {
+                                        com.example.OnlineTasteEngine.getRecentOnlineTracks(context)
+                                    } catch (_: Exception) {
+                                        emptyList()
+                                    }
+                                    val onlineMem = try {
+                                        com.example.OnlineMusicRepository.getMemoryCachedAppTracks()
+                                    } catch (_: Exception) {
+                                        emptyList()
+                                    }
+                                    val combined = (allTracks + onlineTaste + onlineMem).distinctBy { it.id }
+                                    val queueTracks = trackIds.mapNotNull { id -> combined.firstOrNull { it.id == id } }
+                                    queueTracks.firstOrNull()?.let { first ->
+                                        viewModel.playTrack(first, queueTracks)
+                                    }
+                                },
+                                bottomPadding = bottomBarPadding,
+                                modifier = Modifier.statusBarsPadding()
+                            )
+                        }
+                        MainTab.PLAYLISTS -> {
+                            PlaylistsScreen(
+                                playlists = playlists,
+                                allTracks = allTracks,
+                                favoriteTracks = favoriteTracks,
+                                mostPlayedTracks = mostPlayed,
+                                recentlyAddedTracks = recentlyAdded,
+                                palette = palette,
+                                settings = appSettings,
+                                onCreatePlaylist = { name -> viewModel.createPlaylist(name) },
+                                onCreatePlaylistWithTracks = { name, trackIds -> viewModel.createPlaylistWithTracks(name, trackIds) },
+                                onAddTracksToPlaylist = { plId, trackIds -> viewModel.addTracksToPlaylist(plId, trackIds) },
+                                onRenamePlaylist = { plId, newName -> viewModel.renamePlaylist(plId, newName) },
+                                onDeletePlaylist = { id -> viewModel.deletePlaylist(id) },
+                                onRemoveTrackFromPlaylist = { plId, trkId -> viewModel.removeTrackFromPlaylist(plId, trkId) },
+                                onPlayTrack = { trk, list -> viewModel.playTrack(trk, list) },
+                                onPlayTrackList = { list ->
+                                    list.firstOrNull()?.let { viewModel.playTrack(it, list) }
+                                },
+                                playbackState = playbackState,
+                                onPlayNext = { viewModel.playNextInQueue(it) },
+                                onAddToQueue = { viewModel.addToQueue(it) },
+                                onToggleFavorite = { viewModel.toggleFavorite(it) },
+                                onEditTrackMetadata = { viewModel.editingTrackMetadata.value = it },
+                                onUpdateTrackArtwork = { trk, uri -> viewModel.updateTrackArtwork(trk, uri) },
+                                onShareLyricsCard = { trk -> viewModel.showShareCard(trk) },
+                                bottomPadding = bottomBarPadding,
+                                modifier = Modifier.statusBarsPadding()
+                            )
+                        }
+                        MainTab.SETTINGS -> {
+                            SettingsScreen(
+                                settings = appSettings,
+                                palette = palette,
+                                onUpdateSettings = { viewModel.updateSettings(it) },
+                                onSetPreset = { viewModel.setVisualizerPreset(it) },
+                                onExportBackup = { viewModel.exportBackupJson() },
+                                onImportBackup = { viewModel.importBackupJson(it) },
+                                onRescanLibrary = {
+                                    viewModel.scanDeviceLibrary { count ->
+                                        Toast.makeText(context, "Rescanned $count tracks", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onClearPlaybackHistory = { viewModel.clearPlaybackHistory() },
+                                onOpenEqualizer = { viewModel.showEqualizer.value = true },
+                                unlockedStyles = unlockedStyles,
+                                onOpenHearingProfileTest = { viewModel.showHearingProfileTest.value = true },
+                                onOpenDuplicatesReview = {
+                                    viewModel.checkDuplicates()
+                                },
+                                onSelectNowPlayingStyle = { styleId -> viewModel.selectNowPlayingStyle(styleId) },
+                                onOpenVipPaywall = { featureId -> showVipPaywallForFeature = featureId ?: "vip_general" },
+                                onOpenAchievements = openAchievementsAction,
+                                currentPlayingTrack = playbackState.currentTrack,
+                                onPlayTrack = { track ->
+                                    viewModel.playTrack(track, allTracks.ifEmpty { listOf(track) })
+                                },
+                                bottomPadding = bottomBarPadding,
+                                modifier = Modifier.statusBarsPadding()
+                            )
+                        }
+                    }
+
+                    // Fluid iOS 26 Spring Expand/Collapse Transition for Full NowPlayingScreen
+                    AnimatedVisibility(
+                        visible = isNowPlayingExpanded && playbackState.currentTrack != null,
+                        enter = slideInVertically(
+                            initialOffsetY = { it },
+                            animationSpec = LiquidMotion.fluid()
+                        ) + fadeIn(tween(240)),
+                        exit = slideOutVertically(
+                            targetOffsetY = { it },
+                            animationSpec = LiquidMotion.fluid()
+                        ) + fadeOut(tween(200))
+                    ) {
+                        NowPlayingScreen(
+                            playbackState = playbackState,
+                            palette = palette,
+                            currentLyrics = currentLyrics,
+                            appSettings = appSettings,
+                            analysisDataProvider = { viewModel.analysisData.value },
+                            currentPositionProvider = { viewModel.currentPositionMs.value },
+                            audioProfile = currentAudioProfile,
+                            onCollapse = { viewModel.isNowPlayingExpanded.value = false },
+                            onTogglePlay = { viewModel.togglePlayPause() },
+                            onNext = { viewModel.nextTrack() },
+                            onPrevious = { viewModel.previousTrack() },
+                            onSeekTo = { viewModel.seekTo(it) },
+                            onToggleFavorite = { trk ->
+                                val willLike = !trk.isFavorite
+                                viewModel.toggleFavorite(trk)
+                                viewModel.showDynamicToast(
+                                    title = if (isFa) {
+                                        if (willLike) "به علاقه‌مندی‌ها اضافه شد" else "از علاقه‌مندی‌ها حذف شد"
+                                    } else {
+                                        if (willLike) "Added to Favorites" else "Removed from Favorites"
+                                    },
+                                    subtitle = trk.title,
+                                    emoji = "star",
+                                    isAccent = willLike
+                                )
+                            },
+                            onToggleShuffle = { viewModel.toggleShuffle() },
+                            onCycleShuffleMode = { viewModel.toggleShuffle() },
+                            onCycleRepeat = { viewModel.cycleRepeatMode() },
+                            onOpenLyricsEditor = { viewModel.showLyricsEditor.value = true },
+                            onOpenEqualizer = { viewModel.showEqualizer.value = true },
+                            onOpenQueue = { viewModel.showQueue.value = true },
+                            onSelectVisualizerMode = { viewModel.setVisualizerMode(it) },
+                            onOpenSleepTimer = { viewModel.showSleepTimer.value = true },
+                            onOpenMetadataEditor = { viewModel.editingTrackMetadata.value = it },
+                            onOpenHearingCalibration = { viewModel.showHearingProfileTest.value = true },
+                            onOpenVipPaywall = { featureId -> showVipPaywallForFeature = featureId ?: "vip_general" },
+                            onSelectNowPlayingStyle = { styleId ->
+                                viewModel.updateSettings(appSettings.copy(selectedNowPlayingStyle = styleId))
+                            },
+                            onUpdateTrackArtwork = { trk, artworkUri ->
+                                viewModel.updateTrackArtwork(trk, artworkUri)
+                            },
+                            connectedDevice = connectedDevice,
+                            onOpenAudioOutput = {
+                                viewModel.refreshOutputDevices()
+                                showAudioOutputSheet = true
+                            },
+                            autoMixEnabled = autoMixEnabled,
+                            onToggleAutoMix = { viewModel.toggleAutoMix() },
+                            onShareSong = { trk -> viewModel.showShareCard(trk) },
+                            onPlaybackSpeedChange = { speed -> viewModel.setPlaybackSpeed(speed) },
+                            loopStartMs = loopStartMs,
+                            loopEndMs = loopEndMs,
+                            onSetAbLoop = { a, b -> viewModel.setAbLoop(a, b) },
+                            onClearAbLoop = { viewModel.clearAbLoop() },
+                            onDownloadTrack = { trk -> viewModel.downloadTrackToDeviceLibrary(trk) },
+                            onToggleLikedPlaylist = { trk ->
+                                viewModel.toggleLikedPlaylist(trk) { added ->
+                                    viewModel.showDynamicToast(
+                                        title = if (isFa) {
+                                            if (added) "به My Liked Music اضافه شد" else "از My Liked Music حذف شد"
+                                        } else {
+                                            if (added) "Added to My Liked Music" else "Removed from My Liked Music"
+                                        },
+                                        subtitle = trk.title,
+                                        emoji = "heart",
+                                        isAccent = added
+                                    )
+                                }
+                            }
+                        )
+                    }
+                }
             }
+
+            // Dynamic Island Top-Center Floating Glass Notification Host
+            DynamicIslandToastHost(
+                toast = dynamicToast,
+                accentColor = accentColor,
+                onDismiss = { viewModel.dismissDynamicToast() },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
+        }
+
+        // Audio Output & Bluetooth Routing Sheet
+        if (showAudioOutputSheet) {
+            AudioOutputRoutingSheet(
+                devices = availableOutputDevices,
+                isPlaying = playbackState.status == PlayerStatus.PLAYING,
+                palette = palette,
+                lang = lang,
+                onRefreshDevices = { viewModel.refreshOutputDevices() },
+                onSelectDevice = { dev ->
+                    viewModel.showDynamicToast(
+                        title = dev.name,
+                        subtitle = if (isFa) "خروجی صدا فعال است" else "Active audio output",
+                        emoji = "audio",
+                        isAccent = true
+                    )
+                    showAudioOutputSheet = false
+                },
+                onDismiss = { showAudioOutputSheet = false }
+            )
         }
 
         // Modal Sheets & Dialogs
@@ -486,11 +617,11 @@ fun MainScreen(
                 onApplyCalibratedProfile = { calibratedBands ->
                     viewModel.applyHearingCalibration(calibratedBands)
                     viewModel.showHearingProfileTest.value = false
-                    Toast.makeText(
-                        context,
-                        if (lang == AppLanguage.PERSIAN) "پروفایل اختصاصی شنوایی شما ذخیره و اعمال شد." else "Hearing calibrated profile applied!",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    viewModel.showDynamicToast(
+                        title = if (isFa) "پروفایل شنوایی اعمال شد" else "Hearing Profile Applied",
+                        emoji = "audio",
+                        isAccent = true
+                    )
                 },
                 onDismiss = { viewModel.showHearingProfileTest.value = false }
             )
@@ -504,11 +635,11 @@ fun MainScreen(
                 onKeepAllHigherQuality = {
                     viewModel.applyDuplicateGroupWinners(duplicateGroups)
                     viewModel.showDuplicatesReview.value = false
-                    Toast.makeText(
-                        context,
-                        if (lang == AppLanguage.PERSIAN) "فایل‌های تکراری با موفقیت بهینه‌سازی شدند." else "Duplicate tracks optimized!",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    viewModel.showDynamicToast(
+                        title = if (isFa) "فایل‌های تکراری پاکسازی شدند" else "Duplicates Optimized",
+                        emoji = "spark",
+                        isAccent = true
+                    )
                 },
                 onDismiss = { viewModel.showDuplicatesReview.value = false }
             )
@@ -544,6 +675,10 @@ fun MainScreen(
                 playbackState = playbackState,
                 palette = palette,
                 lang = appSettings.language,
+                autoMixEnabled = autoMixEnabled,
+                onToggleAutoMix = { viewModel.toggleAutoMix() },
+                onToggleShuffle = { viewModel.toggleShuffle() },
+                onCycleRepeat = { viewModel.cycleRepeatMode() },
                 onPlayTrack = { viewModel.playTrack(it) },
                 onRemoveFromQueue = { viewModel.removeFromQueue(it) },
                 onClearQueue = { viewModel.clearQueue() },
@@ -608,44 +743,234 @@ fun MainScreen(
     }
 }
 
+private data class LiquidNavItemDef(
+    val tab: MainTab,
+    val labelKey: String
+)
+
+private val primaryGlassTabs = listOf(
+    LiquidNavItemDef(MainTab.HOME, "home"),
+    LiquidNavItemDef(MainTab.SEARCH, "search"),
+    LiquidNavItemDef(MainTab.LIBRARY, "library"),
+    LiquidNavItemDef(MainTab.PLAYLISTS, "playlists"),
+    LiquidNavItemDef(MainTab.WRAPPED, "wrapped"),
+    LiquidNavItemDef(MainTab.SETTINGS, "settings")
+)
+
 @Composable
-private fun SpotifyNavBarItem(
+private fun NavTabVectorIcon(
+    tab: MainTab,
     selected: Boolean,
-    selectedIcon: ImageVector,
-    unselectedIcon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
+    tint: Color,
+    size: androidx.compose.ui.unit.Dp = 20.dp
+) {
+    when (tab) {
+        MainTab.HOME -> AppleListenNowIcon(filled = selected, tint = tint, size = size)
+        MainTab.SEARCH -> AppleSearchMagnifierIcon(tint = tint, size = size)
+        MainTab.LIBRARY -> AppleLibraryStackIcon(filled = selected, tint = tint, size = size)
+        MainTab.PLAYLISTS -> ApplePlaylistsIcon(tint = tint, size = size)
+        MainTab.WRAPPED -> AppleWrappedSparkIcon(filled = selected, tint = tint, size = size)
+        MainTab.SETTINGS -> AppleSettingsSlidersIcon(tint = tint, size = size)
+    }
+}
+
+/**
+ * Strict 6-Tab iOS 26 Floating Liquid Glass Navigation Bar (Locked to Image 1):
+ * Home | Search | Library | Playlists | Wrapped | Settings
+ * Single obsidian Liquid Glass capsule with sliding specular pill and spring icon bounce.
+ */
+@Composable
+private fun LiquidGlassFloatingBottomChrome(
+    currentTab: MainTab,
+    lang: AppLanguage,
+    accentColor: Color,
+    onSelectTab: (MainTab) -> Unit
+) {
+    val selectedPillIndex = primaryGlassTabs.indexOfFirst { it.tab == currentTab }.coerceAtLeast(0)
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp)
+            .height(60.dp)
+            .shadow(
+                elevation = 22.dp,
+                shape = RoundedCornerShape(30.dp),
+                ambientColor = Color.Black.copy(alpha = 0.78f),
+                spotColor = Color.Black.copy(alpha = 0.88f)
+            )
+            .liquidGlass(
+                shape = RoundedCornerShape(30.dp),
+                thickness = GlassThickness.THICK,
+                tintColor = Color(0xFF0D0D11),
+                tintAlpha = 0.14f,
+                borderWidth = 1.dp,
+                accentColor = Color.White.copy(alpha = 0.30f)
+            )
+            .padding(4.dp)
+            .testTag("main_navigation_bar")
+    ) {
+        val tabCount = primaryGlassTabs.size
+        val slotWidth = maxWidth / tabCount
+        val indicatorOffset by animateDpAsState(
+            targetValue = slotWidth * selectedPillIndex,
+            animationSpec = LiquidMotion.iosPill(),
+            label = "sixTabGlassOffset"
+        )
+
+        // Sliding Illuminated Liquid Glass Active Pill
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffset)
+                .width(slotWidth)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(26.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.22f),
+                            Color.White.copy(alpha = 0.10f)
+                        )
+                    )
+                )
+                .border(
+                    width = 0.85.dp,
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.42f),
+                            Color.White.copy(alpha = 0.12f)
+                        )
+                    ),
+                    shape = RoundedCornerShape(26.dp)
+                )
+        )
+
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            primaryGlassTabs.forEach { item ->
+                val selected = currentTab == item.tab
+                val itemInteraction = remember { MutableInteractionSource() }
+                val itemPressed by itemInteraction.collectIsPressedAsState()
+                var bounceTick by remember { mutableIntStateOf(0) }
+                val bounceScale = remember { androidx.compose.animation.core.Animatable(1f) }
+
+                LaunchedEffect(selected, bounceTick) {
+                    if (selected) {
+                        bounceScale.snapTo(0.85f)
+                        bounceScale.animateTo(1.12f, animationSpec = LiquidMotion.iosTap())
+                        bounceScale.animateTo(1.0f, animationSpec = LiquidMotion.iosPill())
+                    } else {
+                        bounceScale.animateTo(1.0f, animationSpec = LiquidMotion.iosTap())
+                    }
+                }
+
+                val pressScale by animateFloatAsState(
+                    targetValue = if (itemPressed) 0.88f else 1f,
+                    animationSpec = LiquidMotion.iosTap(),
+                    label = "tabPressScale_${item.tab}"
+                )
+                val iconTint = if (selected) Color.White else Color.White.copy(alpha = 0.58f)
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .scale(pressScale)
+                        .clickable(
+                            interactionSource = itemInteraction,
+                            indication = null,
+                            onClick = {
+                                bounceTick++
+                                onSelectTab(item.tab)
+                            }
+                        )
+                        .testTag("nav_tab_${item.tab.name.lowercase()}"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Box(modifier = Modifier.scale(bounceScale.value)) {
+                        NavTabVectorIcon(
+                            tab = item.tab,
+                            selected = selected,
+                            tint = iconTint,
+                            size = 19.dp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(2.5.dp))
+                    Text(
+                        text = Localization.getString(item.labelKey, lang),
+                        color = if (selected) Color.White else Color.White.copy(alpha = 0.56f),
+                        fontSize = 8.8.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * macOS Tahoe / iPadOS 26 Floating Liquid Glass Sidebar Rail for wide screens (>= 720dp).
+ */
+@Composable
+private fun LiquidGlassSideRail(
+    currentTab: MainTab,
+    lang: AppLanguage,
+    accentColor: Color,
+    onSelectTab: (MainTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val color = if (selected) Color.White else TextSecondary
+    val allItems = primaryGlassTabs
 
     Column(
         modifier = modifier
+            .width(84.dp)
             .fillMaxHeight()
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            ),
+            .liquidGlass(
+                shape = RoundedCornerShape(28.dp),
+                thickness = GlassThickness.THICK,
+                tintColor = Color(0xFF0E0E12),
+                tintAlpha = 0.12f,
+                borderWidth = 1.dp,
+                accentColor = accentColor
+            )
+            .padding(vertical = 14.dp, horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Icon(
-            imageVector = if (selected) selectedIcon else unselectedIcon,
-            contentDescription = label,
-            tint = color,
-            modifier = Modifier.size(23.dp)
-        )
-        Spacer(modifier = Modifier.height(3.dp))
-        Text(
-            text = label,
-            color = color,
-            fontSize = 10.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        allItems.forEach { item ->
+            val selected = currentTab == item.tab
+            val tint = if (selected) accentColor else Color.White.copy(alpha = 0.65f)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(if (selected) accentColor.copy(alpha = 0.18f) else Color.Transparent)
+                    .border(
+                        width = if (selected) 0.9.dp else 0.dp,
+                        color = if (selected) accentColor.copy(alpha = 0.45f) else Color.Transparent,
+                        shape = RoundedCornerShape(18.dp)
+                    )
+                    .clickable { onSelectTab(item.tab) }
+                    .padding(vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                NavTabVectorIcon(tab = item.tab, selected = selected, tint = tint, size = 21.dp)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = Localization.getString(item.labelKey, lang),
+                    color = if (selected) accentColor else TextSecondary,
+                    fontSize = 10.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 

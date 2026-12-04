@@ -75,11 +75,31 @@ import com.example.monetization.PurchaseResult
 import com.example.ui.components.ArtistAvatarDiskCache
 import com.example.ui.components.AuraPremiumPaywallContent
 import com.example.ui.components.SpotifyArtistAvatar
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextDirection
+import com.example.ui.components.LiveEqualizerBars
 import com.example.ui.theme.AuraCanvas
 import com.example.ui.theme.AuraSpotifyGreen
 import com.example.ui.theme.AuraSurface
 import com.example.ui.theme.AuraSurfaceElevated
+import com.example.ui.theme.GlassThickness
+import com.example.ui.theme.LiquidMotion
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.iosTouchFlex
+import com.example.ui.theme.liquidGlass
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -184,45 +204,35 @@ object CloudflareMusicApi {
 
             var lastError: Exception? = null
 
+            val client = com.example.network.CloudflareNetworkStack.apiClient
             for (endpoint in candidateUrls) {
-                var connection: HttpURLConnection? = null
                 try {
-                    connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                        instanceFollowRedirects = true
-                        requestMethod = "GET"
-                        connectTimeout = 15000
-                        readTimeout = 20000
-                        setRequestProperty("Accept", "application/json")
-                        setRequestProperty("User-Agent", "Mozilla/5.0")
-                        if (deviceId.isNotBlank()) {
-                            setRequestProperty("X-Device-Id", deviceId)
-                        }
+                    val reqBuilder = okhttp3.Request.Builder()
+                        .url(endpoint)
+                        .header("Accept", "application/json")
+                        .header("User-Agent", com.example.network.CloudflareNetworkStack.BROWSER_USER_AGENT)
+                    if (deviceId.isNotBlank()) {
+                        reqBuilder.header("X-Device-Id", deviceId)
                     }
-
-                    if (connection.responseCode in 200..299) {
-                        val rawStream = connection.inputStream
-                        val decodedStream = if (connection.contentEncoding?.contains("gzip", ignoreCase = true) == true) {
-                            GZIPInputStream(rawStream)
-                        } else {
-                            rawStream
-                        }
-                        val parsedTracks = decodedStream.use { parseCloudflareStream(it, base) }
-                        val finalTracks = if (query.isBlank()) {
-                            parsedTracks
-                        } else {
-                            parsedTracks.filter {
-                                it.title.contains(query, ignoreCase = true) ||
-                                    it.artist.contains(query, ignoreCase = true)
-                            }.ifEmpty { parsedTracks }
-                        }
-                        if (finalTracks.isNotEmpty() || query.isNotBlank()) {
-                            return@withContext Result.success(finalTracks)
+                    client.newCall(reqBuilder.build()).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val bodyStream = resp.body?.byteStream() ?: return@use
+                            val parsedTracks = bodyStream.use { parseCloudflareStream(it, base) }
+                            val finalTracks = if (query.isBlank()) {
+                                parsedTracks
+                            } else {
+                                parsedTracks.filter {
+                                    it.title.contains(query, ignoreCase = true) ||
+                                        it.artist.contains(query, ignoreCase = true)
+                                }.ifEmpty { parsedTracks }
+                            }
+                            if (finalTracks.isNotEmpty() || query.isNotBlank()) {
+                                return@withContext Result.success(finalTracks)
+                            }
                         }
                     }
                 } catch (e: Exception) {
                     lastError = e
-                } finally {
-                    try { connection?.disconnect() } catch (_: Throwable) {}
                 }
             }
 
@@ -720,7 +730,6 @@ private enum class TopHubTab(
     val icon: ImageVector
 ) {
     DISCOVER("All", "همه", Icons.Default.AutoAwesome),
-    CATEGORIES("Genres", "سبک‌ها", Icons.Default.GridView),
     ARTISTS("Artists", "هنرمندان", Icons.Default.People),
     ALBUMS("Albums", "آلبوم‌ها", Icons.Default.Album)
 }
@@ -2087,53 +2096,44 @@ object OnlineMusicRepository {
         val maxAttempts = if (isFullCatalogRequest) 2 else 1
         var bestResponse: WorkerTracksResponse? = null
 
+        val okClient = com.example.network.CloudflareNetworkStack.apiClient
         for (attempt in 1..maxAttempts) {
-            var connection: HttpURLConnection? = null
             try {
-                connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = true
-                    requestMethod = "GET"
-                    connectTimeout = 20000
-                    readTimeout = 45000
-                    setRequestProperty("Accept", "application/json")
-                    setRequestProperty("Accept-Encoding", "gzip")
-                    setRequestProperty("X-Device-Id", deviceId)
-                    if (EntitlementManager.isPremium.value) {
-                        setRequestProperty("X-Promo-Code", "57589188")
-                    }
-                    setRequestProperty("User-Agent", "Mozilla/5.0")
+                val reqBuilder = okhttp3.Request.Builder()
+                    .url(endpoint)
+                    .header("Accept", "application/json")
+                    .header("X-Device-Id", deviceId)
+                    .header("User-Agent", com.example.network.CloudflareNetworkStack.BROWSER_USER_AGENT)
+                if (EntitlementManager.isPremium.value) {
+                    reqBuilder.header("X-Promo-Code", "57589188")
                 }
 
-                if (connection.responseCode in 200..299) {
-                    val rawStream = java.io.BufferedInputStream(connection.inputStream, 131072)
-                    val decodedStream = if (connection.contentEncoding?.contains("gzip", ignoreCase = true) == true) {
-                        GZIPInputStream(rawStream, 65536)
-                    } else {
-                        rawStream
-                    }
-                    val parsed = try {
-                        decodedStream.use { parseWorkerTracksStream(it) }
-                    } catch (_: OutOfMemoryError) {
-                        System.gc()
-                        WorkerTracksResponse(artists = lastKnownArtists)
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                        WorkerTracksResponse(artists = lastKnownArtists)
-                    }
+                okClient.newCall(reqBuilder.build()).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val bodyStream = resp.body?.byteStream() ?: return@use
+                        val rawStream = java.io.BufferedInputStream(bodyStream, 131072)
+                        val parsed = try {
+                            rawStream.use { parseWorkerTracksStream(it) }
+                        } catch (_: OutOfMemoryError) {
+                            System.gc()
+                            WorkerTracksResponse(artists = lastKnownArtists)
+                        } catch (e: Exception) {
+                            e.printStackTrace()
+                            WorkerTracksResponse(artists = lastKnownArtists)
+                        }
 
-                    if (bestResponse == null || parsed.tracks.size > bestResponse.tracks.size) {
-                        bestResponse = parsed
-                    }
+                        if (bestResponse == null || parsed.tracks.size > bestResponse.tracks.size) {
+                            bestResponse = parsed
+                        }
 
-                    val isCompleteEnough = !isFullCatalogRequest || parsed.tracks.size >= 2500
-                    if (parsed.tracks.isNotEmpty() && isCompleteEnough) {
-                        break
+                        val isCompleteEnough = !isFullCatalogRequest || parsed.tracks.size >= 2500
+                        if (parsed.tracks.isNotEmpty() && isCompleteEnough) {
+                            break
+                        }
                     }
                 }
             } catch (e: Throwable) {
                 e.printStackTrace()
-            } finally {
-                try { connection?.disconnect() } catch (_: Throwable) {}
             }
         }
 
@@ -2657,7 +2657,6 @@ object OnlineMusicRepository {
             if (!forceRefresh && _curatedPlaylistsFlow.value.isNotEmpty()) {
                 return@withContext _curatedPlaylistsFlow.value
             }
-            var connection: HttpURLConnection? = null
             try {
                 val deviceId = try {
                     EntitlementManager.getInstance(AuraApplication.instance).getDeviceId()
@@ -2665,32 +2664,25 @@ object OnlineMusicRepository {
                     "unknown"
                 }
                 val endpoint = "$BASE_URL/playlists?deviceId=${URLEncoder.encode(deviceId, "UTF-8")}"
-                connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = true
-                    requestMethod = "GET"
-                    connectTimeout = 15000
-                    readTimeout = 20000
-                    setRequestProperty("Accept", "application/json")
-                    setRequestProperty("X-Device-Id", deviceId)
-                    setRequestProperty("User-Agent", "Mozilla/5.0")
-                }
-                if (connection.responseCode in 200..299) {
-                    val rawStream = connection.inputStream
-                    val decodedStream = if (connection.contentEncoding?.contains("gzip", ignoreCase = true) == true) {
-                        GZIPInputStream(rawStream)
-                    } else {
-                        rawStream
-                    }
-                    val parsed = decodedStream.use { parseCuratedPlaylistsStream(it) }
-                    if (parsed.isNotEmpty()) {
-                        _curatedPlaylistsFlow.value = parsed
-                        memoryCachedResponse?.let { saveCompactCatalogToPrivateDisk(it) }
-                        return@withContext parsed
+                val req = okhttp3.Request.Builder()
+                    .url(endpoint)
+                    .header("Accept", "application/json")
+                    .header("X-Device-Id", deviceId)
+                    .header("User-Agent", com.example.network.CloudflareNetworkStack.BROWSER_USER_AGENT)
+                    .get()
+                    .build()
+                com.example.network.CloudflareNetworkStack.apiClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val stream = resp.body?.byteStream() ?: return@use
+                        val parsed = stream.use { parseCuratedPlaylistsStream(it) }
+                        if (parsed.isNotEmpty()) {
+                            _curatedPlaylistsFlow.value = parsed
+                            memoryCachedResponse?.let { saveCompactCatalogToPrivateDisk(it) }
+                            return@withContext parsed
+                        }
                     }
                 }
             } catch (_: Throwable) {
-            } finally {
-                try { connection?.disconnect() } catch (_: Throwable) {}
             }
             return@withContext _curatedPlaylistsFlow.value
         }
@@ -2860,9 +2852,14 @@ object OnlineMusicRepository {
         val rawId = track.id.removePrefix("online_")
         val registered = getPreviewUrl(rawId) ?: getDownloadUrlForTrack(rawId)
         if (!registered.isNullOrBlank() && registered != track.uri) {
-            return registered
+            return resolveWorkerUrl(registered)
         }
-        return null
+        val encodedId = try { URLEncoder.encode(rawId, "UTF-8") } catch (_: Exception) { rawId }
+        val canonicalStream = "$BASE_URL/stream?id=$encodedId"
+        if (canonicalStream != track.uri) return canonicalStream
+        val dlStream = "$BASE_URL/stream?id=$encodedId&dl=1"
+        if (dlStream != track.uri) return dlStream
+        return "$BASE_URL/download?id=$encodedId"
     }
 
     suspend fun loadCoverBitmap(url: String, maxDim: Int = 1000): Bitmap? = withContext(Dispatchers.IO) {
@@ -2945,47 +2942,44 @@ object OnlineMusicRepository {
                 }
             }
 
-            var connection: HttpURLConnection? = null
             try {
-                connection = (URL(resolvedUrl).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = true
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                    doInput = true
-                    setRequestProperty("User-Agent", "Mozilla/5.0")
-                }
-                connection.connect()
-                val code = connection.responseCode
-                if (code in 200..299) {
-                    val bytes = connection.inputStream.use { it.readBytes() }
-                    if (bytes.size > 512) {
-                        val bitmap = decodeDownsampledCoverBytes(bytes)
-                        if (bitmap != null) {
-                            imageMemoryCache.put(resolvedUrl, bitmap)
-                            imageMemoryCache.put(url, bitmap)
-                            if (diskCoverFile != null) {
-                                try {
-                                    val tmp = File(diskCoverFile.parentFile, "${diskCoverFile.name}.tmp")
-                                    FileOutputStream(tmp).use { out ->
-                                        out.write(bytes)
-                                    }
-                                    if (tmp.exists() && tmp.length() > 512L) {
-                                        if (diskCoverFile.exists()) diskCoverFile.delete()
-                                        tmp.renameTo(diskCoverFile)
-                                    } else {
-                                        tmp.delete()
-                                    }
-                                } catch (_: Exception) {}
+                val req = okhttp3.Request.Builder()
+                    .url(resolvedUrl)
+                    .header("User-Agent", com.example.network.CloudflareNetworkStack.BROWSER_USER_AGENT)
+                    .header("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
+                    .get()
+                    .build()
+                com.example.network.CloudflareNetworkStack.imageClient.newCall(req).execute().use { resp ->
+                    val code = resp.code
+                    if (resp.isSuccessful) {
+                        val bytes = resp.body?.bytes()
+                        if (bytes != null && bytes.size > 512) {
+                            val bitmap = decodeDownsampledCoverBytes(bytes)
+                            if (bitmap != null) {
+                                imageMemoryCache.put(resolvedUrl, bitmap)
+                                imageMemoryCache.put(url, bitmap)
+                                if (diskCoverFile != null) {
+                                    try {
+                                        val tmp = File(diskCoverFile.parentFile, "${diskCoverFile.name}.tmp")
+                                        FileOutputStream(tmp).use { out ->
+                                            out.write(bytes)
+                                        }
+                                        if (tmp.exists() && tmp.length() > 512L) {
+                                            if (diskCoverFile.exists()) diskCoverFile.delete()
+                                            tmp.renameTo(diskCoverFile)
+                                        } else {
+                                            tmp.delete()
+                                        }
+                                    } catch (_: Exception) {}
+                                }
+                                return bitmap
                             }
-                            return bitmap
                         }
+                    } else if (code in 400..499) {
+                        failedCoverUrls.add(resolvedUrl)
                     }
-                } else if (code in 400..499) {
-                    failedCoverUrls.add(resolvedUrl)
                 }
             } catch (_: Throwable) {
-            } finally {
-                try { connection?.disconnect() } catch (_: Exception) {}
             }
         }
 
@@ -3227,70 +3221,52 @@ object OnlineCacheHolder {
         onProgress: ((Int) -> Unit)? = null
     ): Boolean {
         if (targetUrl.isBlank()) return false
-        var currentUrl = targetUrl
-        var redirects = 0
-        while (redirects < 6) {
-            var conn: HttpURLConnection? = null
-            try {
-                conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = false
-                    connectTimeout = 15000
-                    readTimeout = 20000
-                    requestMethod = "GET"
-                    setRequestProperty("User-Agent", "Mozilla/5.0")
-                    setRequestProperty("Accept", "*/*")
-                }
-                val code = conn.responseCode
-                if (code in listOf(301, 302, 303, 307, 308)) {
-                    val loc = conn.getHeaderField("Location")
-                    conn.disconnect()
-                    if (loc.isNullOrBlank()) return false
-                    currentUrl = URL(URL(currentUrl), loc).toString()
-                    redirects++
-                    continue
-                }
-                if (code in 200..299) {
-                    val totalBytes = conn.contentLengthLong
-                    val estTotal = if (totalBytes > MIN_VALID_AUDIO_BYTES) totalBytes else 4_000_000L
-                    if (destFile.exists()) destFile.delete()
-                    onProgress?.invoke(1)
-                    var downloaded = 0L
-                    var lastPct = 1
-                    conn.inputStream.use { input ->
-                        FileOutputStream(destFile).use { output ->
-                            val buffer = ByteArray(32 * 1024)
-                            var read: Int
-                            while (input.read(buffer).also { read = it } != -1) {
-                                output.write(buffer, 0, read)
-                                downloaded += read
-                                val pct = ((downloaded * 99L) / estTotal).toInt().coerceIn(1, 99)
-                                if (pct > lastPct) {
-                                    lastPct = pct
-                                    onProgress?.invoke(pct)
-                                }
-                            }
-                            output.flush()
-                        }
-                    }
-                    conn.disconnect()
-                    if (destFile.exists() && destFile.length() > MIN_VALID_AUDIO_BYTES) {
-                        onProgress?.invoke(100)
-                        return true
-                    }
-                    destFile.delete()
-                    return false
-                } else {
-                    conn.disconnect()
-                    return false
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-                try { conn?.disconnect() } catch (_: Exception) {}
+        return try {
+            val req = okhttp3.Request.Builder()
+                .url(targetUrl)
+                .header("User-Agent", com.example.network.CloudflareNetworkStack.BROWSER_USER_AGENT)
+                .header("Accept", "audio/mpeg, audio/*;q=0.9, */*;q=0.8")
+                .header("Accept-Encoding", "identity")
+                .get()
+                .build()
+            com.example.network.CloudflareNetworkStack.streamingClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return false
+                val body = resp.body ?: return false
+                val totalBytes = body.contentLength()
+                val estTotal = if (totalBytes > MIN_VALID_AUDIO_BYTES) totalBytes else 4_000_000L
                 if (destFile.exists()) destFile.delete()
-                return false
+                onProgress?.invoke(1)
+                var downloaded = 0L
+                var lastPct = 1
+                body.byteStream().use { input ->
+                    FileOutputStream(destFile).use { output ->
+                        val buffer = ByteArray(32 * 1024)
+                        var read: Int
+                        while (input.read(buffer).also { read = it } != -1) {
+                            output.write(buffer, 0, read)
+                            downloaded += read
+                            val pct = ((downloaded * 99L) / estTotal).toInt().coerceIn(1, 99)
+                            if (pct > lastPct) {
+                                lastPct = pct
+                                onProgress?.invoke(pct)
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+                if (destFile.exists() && destFile.length() > MIN_VALID_AUDIO_BYTES) {
+                    onProgress?.invoke(100)
+                    true
+                } else {
+                    destFile.delete()
+                    false
+                }
             }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            if (destFile.exists()) destFile.delete()
+            false
         }
-        return false
     }
 
     fun getCoverFileForTrack(context: Context, trackId: String): File {
@@ -3736,11 +3712,15 @@ fun OnlineMusicScreen(
     var navState by remember { mutableStateOf<HubNavigationState>(HubNavigationState.MainHub) }
     var quickPicksSeed by remember { mutableIntStateOf(0) }
 
-    BackHandler(enabled = navState != HubNavigationState.MainHub || searchQuery.isNotBlank()) {
-        if (navState != HubNavigationState.MainHub) {
-            navState = HubNavigationState.MainHub
-        } else {
-            searchQuery = ""
+    BackHandler(
+        enabled = navState != HubNavigationState.MainHub ||
+            activeTab != TopHubTab.DISCOVER ||
+            searchQuery.isNotBlank()
+    ) {
+        when {
+            navState != HubNavigationState.MainHub -> navState = HubNavigationState.MainHub
+            activeTab != TopHubTab.DISCOVER -> activeTab = TopHubTab.DISCOVER
+            searchQuery.isNotBlank() -> searchQuery = ""
         }
     }
 
@@ -3891,30 +3871,54 @@ fun OnlineMusicScreen(
                             onDownloadTrack = effectiveDownloadHandler
                         )
                     } else {
-                        // Spotify Filter Pills
-                        item(key = "top_hub_tabs") {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                items(TopHubTab.entries, key = { it.name }) { tab ->
-                                    val isSelected = activeTab == tab
-                                    Row(
+                        // Compact Back-to-Discover pill ONLY when viewing full Artists or Albums directory
+                        if (activeTab != TopHubTab.DISCOVER) {
+                            item(key = "top_hub_back_pill") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
                                         modifier = Modifier
-                                            .height(32.dp)
-                                            .clip(RoundedCornerShape(50))
-                                            .background(if (isSelected) AuraSpotifyGreen else AuraSurfaceElevated)
-                                            .clickable { activeTab = tab }
-                                            .padding(horizontal = 16.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                            .liquidGlass(
+                                                shape = RoundedCornerShape(50),
+                                                thickness = GlassThickness.THIN,
+                                                tintColor = Color.White,
+                                                tintAlpha = 0.12f,
+                                                borderWidth = 0.85.dp,
+                                                accentColor = Color.White.copy(alpha = 0.30f)
+                                            )
+                                            .iosTouchFlex(pressedScale = 0.94f)
+                                            .clickable { activeTab = TopHubTab.DISCOVER }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp)
                                     ) {
-                                        Text(
-                                            text = if (isPersian) tab.titleFa else tab.titleEn,
-                                            color = if (isSelected) Color.Black else Color.White,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ArrowBack,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = if (isPersian) "بازگشت به جستجو" else "Back to Search",
+                                                color = Color.White,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
                                     }
+                                    Text(
+                                        text = if (isPersian) activeTab.titleFa else activeTab.titleEn,
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }
@@ -3939,44 +3943,44 @@ fun OnlineMusicScreen(
                                         textAlign = TextAlign.Center
                                     )
                                     Spacer(modifier = Modifier.height(14.dp))
-                                    Button(
-                                        onClick = onRefresh,
-                                        shape = RoundedCornerShape(50),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = AuraSpotifyGreen,
-                                            contentColor = Color.Black
-                                        )
+                                    Box(
+                                        modifier = Modifier
+                                            .liquidGlass(
+                                                shape = RoundedCornerShape(50),
+                                                thickness = GlassThickness.THIN,
+                                                tintColor = Color.White,
+                                                tintAlpha = 0.14f,
+                                                borderWidth = 0.95.dp,
+                                                accentColor = Color.White.copy(alpha = 0.36f)
+                                            )
+                                            .iosTouchFlex(pressedScale = 0.95f)
+                                            .clickable(onClick = onRefresh)
+                                            .padding(horizontal = 20.dp, vertical = 10.dp)
                                     ) {
-                                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = if (isPersian) "تلاش مجدد" else "Retry",
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Refresh,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = if (isPersian) "تلاش مجدد" else "Retry",
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.5.sp
+                                            )
+                                        }
                                     }
                                 }
                             }
                         } else {
                             when (activeTab) {
                                 TopHubTab.DISCOVER -> {
-                                    if (browseCategories.isNotEmpty()) {
-                                        item(key = "discover_categories_header") {
-                                            HubSectionHeader(
-                                                title = if (isPersian) "مرور همه دسته‌بندی‌ها" else "Browse all"
-                                            )
-                                        }
-                                        spotifyCategoriesLazyRows(
-                                            categoryRows = hubData.categoryRows,
-                                            isPersian = isPersian,
-                                            onCategoryClick = { category ->
-                                                navState = HubNavigationState.CategoryPage(category)
-                                            }
-                                        )
-                                        item(key = "discover_cat_spacer") {
-                                            Spacer(modifier = Modifier.height(20.dp))
-                                        }
-                                    }
-
+                                    // 1. FEATURED MIX — "Your Daily Mix" Hero Glass Card (Exact Image A — NO Browse All Genre Grid!)
                                     item(key = "discover_hero") {
                                         AppleMusicHeroPager(
                                             onlineTracks = effectiveOnlineTracks,
@@ -3988,13 +3992,14 @@ fun OnlineMusicScreen(
                                                 }
                                             }
                                         )
-                                        Spacer(modifier = Modifier.height(24.dp))
+                                        Spacer(modifier = Modifier.height(22.dp))
                                     }
 
+                                    // 2. "Popular Artists" — Luminous Glass Ring Carousel (Exact Image A)
                                     if (artists.isNotEmpty()) {
                                         item(key = "discover_featured_artists") {
                                             HubSectionHeader(
-                                                title = if (isPersian) "هنرمندان محبوب" else "Popular artists",
+                                                title = if (isPersian) "هنرمندان محبوب" else "Popular Artists",
                                                 actionLabel = if (isPersian) "نمایش همه" else "Show all",
                                                 onAction = { activeTab = TopHubTab.ARTISTS }
                                             )
@@ -4010,30 +4015,33 @@ fun OnlineMusicScreen(
                                                     )
                                                 }
                                             }
-                                            Spacer(modifier = Modifier.height(24.dp))
+                                            Spacer(modifier = Modifier.height(22.dp))
                                         }
                                     }
 
+                                    // 3. "Quick Picks" — Compact Liquid Glass Track Pills (Exact Image A)
                                     if (quickPicks.isNotEmpty()) {
                                         item(key = "discover_quick_picks") {
                                             HubSectionHeader(
-                                                title = if (isPersian) "پیشنهاد سریع" else "Quick picks",
+                                                title = if (isPersian) "پیشنهاد سریع" else "Quick Picks",
                                                 actionLabel = if (isPersian) "بروزرسانی" else "Refresh",
                                                 onAction = { quickPicksSeed++ }
                                             )
                                             QuickPicksThreeRowGrid(
                                                 tracks = quickPicks,
+                                                seedKey = quickPicksSeed,
                                                 currentPlayingTrack = currentPlayingTrack,
                                                 onPlayTrack = { track -> onPlayTrack(track, quickPicks) }
                                             )
-                                            Spacer(modifier = Modifier.height(24.dp))
+                                            Spacer(modifier = Modifier.height(22.dp))
                                         }
                                     }
 
+                                    // 4. "Popular Albums" — Liquid Glass Album Carousel
                                     if (albums.isNotEmpty()) {
                                         item(key = "discover_albums") {
                                             HubSectionHeader(
-                                                title = if (isPersian) "آلبوم‌های منتخب" else "Popular albums",
+                                                title = if (isPersian) "آلبوم‌های محبوب" else "Popular Albums",
                                                 actionLabel = if (isPersian) "نمایش همه" else "Show all",
                                                 onAction = { activeTab = TopHubTab.ALBUMS }
                                             )
@@ -4052,21 +4060,6 @@ fun OnlineMusicScreen(
                                             Spacer(modifier = Modifier.height(24.dp))
                                         }
                                     }
-                                }
-
-                                TopHubTab.CATEGORIES -> {
-                                    item(key = "all_categories_header") {
-                                        HubSectionHeader(
-                                            title = if (isPersian) "همه دسته‌بندی‌ها" else "All categories"
-                                        )
-                                    }
-                                    spotifyCategoriesLazyRows(
-                                        categoryRows = hubData.categoryRows,
-                                        isPersian = isPersian,
-                                        onCategoryClick = { category ->
-                                            navState = HubNavigationState.CategoryPage(category)
-                                        }
-                                    )
                                 }
 
                                 TopHubTab.ARTISTS -> {
@@ -4233,6 +4226,23 @@ private fun SpotifyGlassTopBar(
     onSearchChange: (String) -> Unit,
     onRefresh: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val refreshSpin = remember { Animatable(0f) }
+    var isSearchFocused by remember { mutableStateOf(false) }
+
+    val searchBarScale by animateFloatAsState(
+        targetValue = if (isSearchFocused) 1.012f else 1.0f,
+        animationSpec = LiquidMotion.iosTap(),
+        label = "searchBarFocusScale"
+    )
+    val formattedTracks = remember(totalTracks) {
+        java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(totalTracks)
+    }
+    val formattedArtists = remember(totalArtists) {
+        java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(totalArtists)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -4244,21 +4254,27 @@ private fun SpotifyGlassTopBar(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = if (isPersian) "جستجو" else "Search",
-                    color = Color.White,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        color = Color.White,
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.5).sp
+                    )
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = if (isPersian)
-                        "$totalTracks آهنگ • $totalArtists هنرمند"
+                        "$formattedTracks آهنگ • $formattedArtists هنرمند"
                     else
-                        "$totalTracks songs • $totalArtists artists",
-                    color = TextSecondary,
-                    fontSize = 12.sp
+                        "$formattedTracks songs • $formattedArtists artists",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        color = TextSecondary,
+                        fontSize = 12.sp,
+                        fontFeatureSettings = "tnum"
+                    )
                 )
             }
 
@@ -4266,46 +4282,82 @@ private fun SpotifyGlassTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
+                // + Request (3/3) Liquid Glass Pill (ZERO neon green)
+                Box(
                     modifier = Modifier
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(if (isPremium) AuraSpotifyGreen.copy(alpha = 0.16f) else AuraSurfaceElevated)
-                        .clickable(onClick = onRequestSong)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        .height(36.dp)
+                        .liquidGlass(
+                            shape = RoundedCornerShape(50),
+                            thickness = GlassThickness.THIN,
+                            tintColor = Color.White,
+                            tintAlpha = 0.11f,
+                            borderWidth = 0.9.dp,
+                            accentColor = Color.White.copy(alpha = 0.34f)
+                        )
+                        .iosTouchFlex(pressedScale = 0.94f, glowColor = Color.White, glowAlpha = 0.24f)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onRequestSong()
+                        }
+                        .padding(horizontal = 12.dp)
+                        .testTag("search_request_pill"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = if (isPremium) Icons.Default.Add else Icons.Default.Lock,
-                        contentDescription = null,
-                        tint = if (isPremium) AuraSpotifyGreen else TextSecondary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = if (isPersian) {
-                            if (isPremium) "درخواست ($remainingRequests/۳)" else "درخواست آهنگ"
-                        } else {
-                            if (isPremium) "Request ($remainingRequests/3)" else "Request Song"
-                        },
-                        color = if (isPremium) AuraSpotifyGreen else Color.White,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (isPersian) {
+                                if (isPremium) "درخواست ($remainingRequests/۳)" else "درخواست آهنگ"
+                            } else {
+                                if (isPremium) "Request ($remainingRequests/3)" else "Request"
+                            },
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                        )
+                    }
                 }
 
-                IconButton(
-                    onClick = onRefresh,
+                // Refresh Liquid Glass Orb with 360deg spring spin
+                Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(AuraSurfaceElevated)
+                        .size(38.dp)
+                        .liquidGlass(
+                            shape = CircleShape,
+                            thickness = GlassThickness.THIN,
+                            tintColor = Color.White,
+                            tintAlpha = 0.11f,
+                            borderWidth = 0.9.dp,
+                            accentColor = Color.White.copy(alpha = 0.34f)
+                        )
+                        .iosTouchFlex(pressedScale = 0.88f, glowColor = Color.White, glowAlpha = 0.26f)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            scope.launch {
+                                refreshSpin.snapTo(0f)
+                                refreshSpin.animateTo(360f, animationSpec = LiquidMotion.iosSheet())
+                            }
+                            onRefresh()
+                        }
+                        .testTag("search_refresh_orb"),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Sync,
                         contentDescription = if (isPersian) "بروزرسانی" else "Refresh",
                         tint = Color.White,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier
+                            .size(18.dp)
+                            .rotate(refreshSpin.value)
                     )
                 }
             }
@@ -4316,10 +4368,17 @@ private fun SpotifyGlassTopBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(AuraSurfaceElevated)
+                    .liquidGlass(
+                        shape = RoundedCornerShape(16.dp),
+                        thickness = GlassThickness.THIN,
+                        tintColor = Color.White,
+                        tintAlpha = 0.08f,
+                        borderWidth = 0.85.dp,
+                        accentColor = Color.White.copy(alpha = 0.26f)
+                    )
+                    .iosTouchFlex(pressedScale = 0.97f)
                     .clickable { onOpenVipPaywall() }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 13.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -4330,7 +4389,7 @@ private fun SpotifyGlassTopBar(
                     Icon(
                         imageVector = Icons.Default.WorkspacePremium,
                         contentDescription = null,
-                        tint = AuraSpotifyGreen,
+                        tint = Color(0xFFFBBF24),
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
@@ -4342,7 +4401,7 @@ private fun SpotifyGlassTopBar(
                 }
                 Text(
                     text = if (isPersian) "مشاهده" else "View",
-                    color = AuraSpotifyGreen,
+                    color = Color.White.copy(alpha = 0.88f),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -4351,53 +4410,98 @@ private fun SpotifyGlassTopBar(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Authentic Spotify High-Contrast Search Field
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = onSearchChange,
-            placeholder = {
-                Text(
-                    text = if (isPersian)
-                        "چه آهنگی می‌خواهید گوش دهید؟"
-                    else
-                        "What do you want to listen to?",
-                    color = Color(0xFF535353),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = null,
-                    tint = Color(0xFF121212),
-                    modifier = Modifier.size(22.dp)
-                )
-            },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { onSearchChange("") }) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = null,
-                            tint = Color(0xFF121212)
+        // Smoked Liquid Glass Search Bar (STRICTLY NO MICROPHONE ICON!)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .scale(searchBarScale)
+                .clip(RoundedCornerShape(18.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = if (isSearchFocused) 0.16f else 0.11f),
+                            Color(0xE60D0E13)
                         )
+                    )
+                )
+                .border(
+                    width = if (isSearchFocused) 1.15.dp else 0.9.dp,
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = if (isSearchFocused) 0.52f else 0.32f),
+                            Color.White.copy(alpha = if (isSearchFocused) 0.16f else 0.08f)
+                        )
+                    ),
+                    shape = RoundedCornerShape(18.dp)
+                )
+        ) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchChange,
+                placeholder = {
+                    Text(
+                        text = if (isPersian)
+                            "به چه چیزی می‌خواهید گوش دهید؟"
+                        else
+                            "What do you want to listen to?",
+                        color = Color.White.copy(alpha = 0.54f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                },
+                leadingIcon = {
+                    com.example.ui.components.AppleSearchMagnifierIcon(
+                        tint = Color.White.copy(alpha = if (isSearchFocused) 0.95f else 0.72f),
+                        size = 19.dp
+                    )
+                },
+                trailingIcon = {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = searchQuery.isNotEmpty(),
+                        enter = scaleIn(animationSpec = LiquidMotion.iosTap()) + fadeIn(),
+                        exit = scaleOut(animationSpec = LiquidMotion.iosTap()) + fadeOut()
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .border(0.7.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                                .iosTouchFlex(pressedScale = 0.85f)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSearchChange("")
+                                }
+                                .testTag("search_clear_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear search",
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(8.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = Color.White,
-                unfocusedContainerColor = Color.White,
-                focusedBorderColor = Color.Transparent,
-                unfocusedBorderColor = Color.Transparent,
-                focusedTextColor = Color(0xFF121212),
-                unfocusedTextColor = Color(0xFF121212),
-                cursorColor = Color(0xFF121212)
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    focusedBorderColor = Color.Transparent,
+                    unfocusedBorderColor = Color.Transparent,
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    cursorColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { isSearchFocused = it.isFocused }
+                    .testTag("search_input_field")
+            )
+        }
     }
 }
 
@@ -4408,100 +4512,242 @@ private fun AppleMusicHeroPager(
     isPersian: Boolean,
     onPlayMix: (List<Track>) -> Unit
 ) {
-    val heroCards = remember(onlineTracks, browseCategories, isPersian) {
-        buildList {
-            add(
-                Triple(
-                    if (isPersian) "میکس روزانه شما" else "Your Daily Mix",
-                    if (isPersian) "گلچینی از برترین آهنگ‌های آرشیو" else "Curated tracks from your cloud library",
-                    Pair(
-                        listOf(Color(0xFF1E3264), Color(0xFF141E3C)),
-                        onlineTracks.shuffled().take(40)
-                    )
-                )
-            )
-            browseCategories.take(2).forEach { cat ->
-                add(
-                    Triple(
-                        if (isPersian) cat.titleFa else cat.titleEn,
-                        if (isPersian) cat.subtitleFa else cat.subtitleEn,
-                        Pair(
-                            cat.gradient,
-                            cat.matchedTracks
-                        )
-                    )
-                )
-            }
+    val haptic = LocalHapticFeedback.current
+    val dayBucket by produceState(initialValue = System.currentTimeMillis() / 86_400_000L) {
+        while (true) {
+            val now = System.currentTimeMillis()
+            val currentDay = now / 86_400_000L
+            value = currentDay
+            val nextMidnightMs = (currentDay + 1L) * 86_400_000L
+            delay((nextMidnightMs - now).coerceIn(60_000L, 3_600_000L))
         }
     }
 
-    val pagerState = rememberPagerState(pageCount = { heroCards.size })
+    val heroMixes = remember(onlineTracks, isPersian, dayBucket) {
+        val dailyMixTracks = onlineTracks
+            .shuffled(kotlin.random.Random(dayBucket * 31L + 7L))
+            .take(40)
+        val lateNightTracks = onlineTracks
+            .shuffled(kotlin.random.Random(dayBucket * 97L + 13L))
+            .take(35)
+            .ifEmpty { dailyMixTracks }
+        val freshSpinTracks = onlineTracks
+            .shuffled(kotlin.random.Random(dayBucket * 193L + 29L))
+            .take(35)
+            .ifEmpty { dailyMixTracks }
+
+        listOf(
+            Triple(
+                if (isPersian) "میکس روزانه شما" else "Your Daily Mix",
+                if (isPersian) "قطعات برگزیده از آرشیو ابری شما" else "Curated tracks from your cloud library",
+                Pair(
+                    listOf(Color(0xFF3A2D7C), Color(0xFF7D4B74), Color(0xFF1F2B56)),
+                    dailyMixTracks
+                )
+            ),
+            Triple(
+                if (isPersian) "شب‌گردی و آرامش" else "After Hours Mix",
+                if (isPersian) "ریتم‌های عمیق برای ساعات شبانه" else "Deep atmospheric cuts from your archive",
+                Pair(
+                    listOf(Color(0xFF1B3A5C), Color(0xFF3E296B), Color(0xFF141828)),
+                    lateNightTracks
+                )
+            ),
+            Triple(
+                if (isPersian) "منتخب لحظه‌ای" else "Cloud Rotation",
+                if (isPersian) "پلی‌لیست پویا از آثار پرطرفدار" else "Fresh picks blended from your library",
+                Pair(
+                    listOf(Color(0xFF5D2A4A), Color(0xFF283A63), Color(0xFF131622)),
+                    freshSpinTracks
+                )
+            )
+        )
+    }
+
+    val pagerState = rememberPagerState(pageCount = { heroMixes.size })
 
     HorizontalPager(
         state = pagerState,
         contentPadding = PaddingValues(horizontal = 16.dp),
         pageSpacing = 12.dp
     ) { page ->
-        val (title, subtitle, payload) = heroCards[page]
-        val (colors, tracksToPlay) = payload
+        val (title, subtitle, payload) = heroMixes[page]
+        val (meshColors, tracksToPlay) = payload
+        val stackTracks = remember(tracksToPlay) { tracksToPlay.take(4) }
+        val cardShape = RoundedCornerShape(26.dp)
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(148.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Brush.linearGradient(colors))
-                .clickable { onPlayMix(tracksToPlay) }
-                .padding(16.dp)
+                .height(174.dp)
+                .shadow(
+                    elevation = 20.dp,
+                    shape = cardShape,
+                    ambientColor = meshColors.first().copy(alpha = 0.55f),
+                    spotColor = Color.Black.copy(alpha = 0.85f)
+                )
+                .clip(cardShape)
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            meshColors[0].copy(alpha = 0.88f),
+                            meshColors[1].copy(alpha = 0.72f),
+                            meshColors[2].copy(alpha = 0.94f)
+                        )
+                    )
+                )
+                .iosTouchFlex(pressedScale = 0.965f, glowColor = Color.White, glowAlpha = 0.24f)
+                .clickable {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onPlayMix(tracksToPlay)
+                }
+                .testTag("search_daily_mix_card_$page")
         ) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.SpaceBetween
+            // Soft radial luminous mesh accents + crisp specular rim
+            Canvas(modifier = Modifier.matchParentSize()) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0x66C4B5FD),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.24f, size.height * 0.16f),
+                        radius = size.width * 0.55f
+                    ),
+                    radius = size.width * 0.55f,
+                    center = Offset(size.width * 0.24f, size.height * 0.16f)
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0x55FB923C),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.78f, size.height * 0.82f),
+                        radius = size.width * 0.50f
+                    ),
+                    radius = size.width * 0.50f,
+                    center = Offset(size.width * 0.78f, size.height * 0.82f)
+                )
+                val r = 26.dp.toPx()
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.44f),
+                            Color.White.copy(alpha = 0.12f),
+                            Color.White.copy(alpha = 0.22f)
+                        )
+                    ),
+                    cornerRadius = CornerRadius(r, r),
+                    style = Stroke(width = 1.15.dp.toPx())
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(18.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = if (isPersian) "میکس ویژه" else "FEATURED MIX",
-                        color = Color.White.copy(alpha = 0.75f),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = title,
-                        color = Color.White,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
+                // Left Editorial Typography
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(end = 10.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(
+                            text = if (isPersian) "میکس ویژه" else "FEATURED MIX",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.3.sp
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = title,
+                            color = Color.White,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.4).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
                     Text(
                         text = subtitle,
-                        color = Color.White.copy(alpha = 0.8f),
+                        color = Color.White.copy(alpha = 0.78f),
                         fontSize = 12.5.sp,
-                        maxLines = 1,
+                        lineHeight = 17.sp,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
+                // Right Column: Fanned Cover Mini-Stack + Radiant Liquid Glass Play Orb
+                Column(
+                    modifier = Modifier.fillMaxHeight(),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
+                    // Fanned Mini-Stack of Album Covers (Exact Image A)
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(AuraSpotifyGreen)
-                            .clickable { onPlayMix(tracksToPlay) },
+                            .width(106.dp)
+                            .height(66.dp),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        val offsets = listOf(0.dp, (-16).dp, (-32).dp, (-46).dp)
+                        val sizes = listOf(46.dp, 52.dp, 58.dp, 54.dp)
+                        stackTracks.reversed().forEachIndexed { revIdx, trk ->
+                            val idx = (stackTracks.lastIndex - revIdx).coerceIn(0, 3)
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = offsets[idx])
+                                    .size(sizes[idx])
+                                    .shadow(8.dp, RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(0.8.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                            ) {
+                                CloudTrackCoverBox(
+                                    artworkUri = trk.artworkUri,
+                                    trackId = trk.id,
+                                    fallbackName = SmartArtistParser.extractPrimaryArtist(trk.artist, trk.title),
+                                    size = sizes[idx],
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Radiant 48dp Circular Liquid Glass Play Orb (NO neon green)
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .liquidGlass(
+                                shape = CircleShape,
+                                thickness = GlassThickness.THICK,
+                                tintColor = Color.White,
+                                tintAlpha = 0.24f,
+                                borderWidth = 1.2.dp,
+                                accentColor = Color.White.copy(alpha = 0.72f)
+                            )
+                            .iosTouchFlex(pressedScale = 0.88f, glowColor = Color.White, glowAlpha = 0.36f)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPlayMix(tracksToPlay)
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.PlayArrow,
                             contentDescription = "Play Mix",
-                            tint = Color.Black,
-                            modifier = Modifier.size(24.dp)
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
                         )
                     }
                 }
@@ -4513,66 +4759,114 @@ private fun AppleMusicHeroPager(
 @Composable
 private fun QuickPicksThreeRowGrid(
     tracks: List<Track>,
+    seedKey: Int = 0,
     currentPlayingTrack: Track?,
     onPlayTrack: (Track) -> Unit
 ) {
-    val columns = remember(tracks) { tracks.chunked(3) }
+    val haptic = LocalHapticFeedback.current
+    val visibleTracks = remember(tracks) { tracks.take(5) }
 
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        items(columns) { columnTracks ->
-            Column(
-                modifier = Modifier.width(284.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                columnTracks.forEach { track ->
-                    val isPlaying = currentPlayingTrack?.id == track.id
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(AuraSurface)
-                            .clickable { onPlayTrack(track) }
-                            .padding(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CloudTrackCoverBox(
-                            artworkUri = track.artworkUri,
-                            trackId = track.id,
-                            fallbackName = SmartArtistParser.extractPrimaryArtist(track.artist, track.title),
-                            size = 48.dp,
-                            shape = RoundedCornerShape(6.dp)
+    AnimatedContent(
+        targetState = seedKey to visibleTracks,
+        transitionSpec = {
+            fadeIn(animationSpec = tween(260)) togetherWith fadeOut(animationSpec = tween(180))
+        },
+        label = "quickPicksCrossfade"
+    ) { (_, pickList) ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            pickList.forEach { track ->
+                val isPlaying = currentPlayingTrack?.id == track.id
+                val pillShape = RoundedCornerShape(18.dp)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlass(
+                            shape = pillShape,
+                            thickness = GlassThickness.THIN,
+                            tintColor = if (isPlaying) Color(0xFF1A1D29) else Color(0xFF12131A),
+                            tintAlpha = if (isPlaying) 0.42f else 0.30f,
+                            borderWidth = if (isPlaying) 1.dp else 0.85.dp,
+                            accentColor = Color.White.copy(alpha = if (isPlaying) 0.45f else 0.24f)
                         )
+                        .iosTouchFlex(pressedScale = 0.975f, glowColor = Color.White, glowAlpha = 0.22f)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onPlayTrack(track)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 9.dp)
+                        .testTag("search_quick_pick_${track.id}"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CloudTrackCoverBox(
+                        artworkUri = track.artworkUri,
+                        trackId = track.id,
+                        fallbackName = SmartArtistParser.extractPrimaryArtist(track.artist, track.title),
+                        size = 48.dp,
+                        shape = RoundedCornerShape(11.dp)
+                    )
 
-                        Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(12.dp))
 
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = track.title,
-                                color = if (isPlaying) AuraSpotifyGreen else Color.White,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = track.artist,
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.title,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                color = Color.White,
+                                fontSize = 14.5.sp,
+                                fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.SemiBold,
+                                textDirection = TextDirection.Content
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = track.artist,
+                            style = MaterialTheme.typography.bodySmall.copy(
                                 color = TextSecondary,
                                 fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                textDirection = TextDirection.Content
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    // Circular Liquid Glass Play Orb (morphs to LiveEqualizerBars when active)
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .liquidGlass(
+                                shape = CircleShape,
+                                thickness = GlassThickness.THIN,
+                                tintColor = Color.White,
+                                tintAlpha = if (isPlaying) 0.22f else 0.12f,
+                                borderWidth = 0.85.dp,
+                                accentColor = Color.White.copy(alpha = if (isPlaying) 0.55f else 0.28f)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isPlaying) {
+                            LiveEqualizerBars(
+                                isPlaying = true,
+                                color = Color.White
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Play",
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
-
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Default.Equalizer else Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            tint = if (isPlaying) AuraSpotifyGreen else Color.White.copy(alpha = 0.7f),
-                            modifier = Modifier.size(22.dp)
-                        )
                     }
                 }
             }
@@ -4660,20 +4954,100 @@ private fun SpotifyArtistCard(
     isPersian: Boolean,
     onClick: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
+    val resolvedImg = artist.cover.ifBlank { artist.picture }
+    val initials = remember(artist.name) {
+        artist.name
+            .trim()
+            .split(" ")
+            .filter { it.isNotBlank() }
+            .take(2)
+            .map { it.first().uppercaseChar() }
+            .joinToString("")
+            .ifBlank { "A" }
+    }
+
     Column(
         modifier = Modifier
-            .width(118.dp)
-            .clickable(onClick = onClick)
+            .width(114.dp)
+            .iosTouchFlex(pressedScale = 0.94f, glowColor = Color.White, glowAlpha = 0.24f)
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        SpotifyArtistAvatar(
-            artistName = artist.name,
-            size = 104.dp,
-            shape = CircleShape,
-            showVerifiedBadge = false,
-            explicitArtistImageUrl = artist.cover.ifBlank { artist.picture }
-        )
+        // Luminous Liquid Glass Specular Ring wrapping 98dp Avatar (Exact Image A)
+        Box(
+            modifier = Modifier
+                .size(104.dp)
+                .shadow(
+                    elevation = 14.dp,
+                    shape = CircleShape,
+                    ambientColor = Color(0xFF94A3B8).copy(alpha = 0.40f),
+                    spotColor = Color.Black
+                )
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        listOf(
+                            Color(0xFF252836),
+                            Color(0xFF101218)
+                        )
+                    )
+                )
+                .border(
+                    width = 1.6.dp,
+                    brush = Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.80f),
+                            Color(0xFFC4B5FD).copy(alpha = 0.50f),
+                            Color(0xFF67E8F9).copy(alpha = 0.45f),
+                            Color.White.copy(alpha = 0.30f)
+                        )
+                    ),
+                    shape = CircleShape
+                )
+                .padding(3.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (resolvedImg.isNotBlank()) {
+                SpotifyArtistAvatar(
+                    artistName = artist.name,
+                    size = 98.dp,
+                    shape = CircleShape,
+                    showVerifiedBadge = false,
+                    explicitArtistImageUrl = resolvedImg
+                )
+            } else {
+                // Frosted Obsidian Liquid Glass Monogram Fallback (Never a flat black circle)
+                Box(
+                    modifier = Modifier
+                        .size(98.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    Color(0xFF282C3C),
+                                    Color(0xFF141620)
+                                )
+                            )
+                        )
+                        .border(0.8.dp, Color.White.copy(alpha = 0.24f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = initials,
+                        color = Color.White.copy(alpha = 0.90f),
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.sp
+                    )
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = artist.name,
@@ -4686,7 +5060,7 @@ private fun SpotifyArtistCard(
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-            text = if (isPersian) "${artist.tracks.size} آهنگ" else "Artist",
+            text = if (isPersian) "هنرمند" else "Artist",
             color = TextSecondary,
             fontSize = 11.5.sp
         )
@@ -4699,18 +5073,46 @@ private fun SpotifyAlbumCardItem(
     isPersian: Boolean,
     onClick: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
+    val artShape = RoundedCornerShape(18.dp)
     Column(
         modifier = Modifier
-            .width(146.dp)
-            .clickable(onClick = onClick)
+            .width(148.dp)
+            .iosTouchFlex(pressedScale = 0.96f, glowColor = Color.White, glowAlpha = 0.22f)
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
     ) {
-        CloudTrackCoverBox(
-            artworkUri = album.coverUri,
-            trackId = album.tracks.firstOrNull()?.id,
-            fallbackName = album.artist.ifBlank { album.title },
-            size = 146.dp,
-            shape = RoundedCornerShape(8.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(148.dp)
+                .shadow(
+                    elevation = 14.dp,
+                    shape = artShape,
+                    ambientColor = Color.Black.copy(alpha = 0.70f),
+                    spotColor = Color.Black.copy(alpha = 0.85f)
+                )
+                .clip(artShape)
+                .border(
+                    width = 0.9.dp,
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.36f),
+                            Color.White.copy(alpha = 0.08f)
+                        )
+                    ),
+                    shape = artShape
+                )
+        ) {
+            CloudTrackCoverBox(
+                artworkUri = album.coverUri,
+                trackId = album.tracks.firstOrNull()?.id,
+                fallbackName = album.artist.ifBlank { album.title },
+                size = 148.dp,
+                shape = artShape
+            )
+        }
 
         Spacer(modifier = Modifier.height(8.dp))
         Text(
@@ -4903,8 +5305,10 @@ private fun SpotifyFullArtistScreen(
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
+                                .iosTouchFlex()
                                 .clip(CircleShape)
-                                .background(AuraSpotifyGreen)
+                                .background(Color.White)
+                                .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
                                 .clickable {
                                     if (artist.tracks.isNotEmpty()) {
                                         onPlayTrack(artist.tracks.first(), artist.tracks)
@@ -4915,7 +5319,7 @@ private fun SpotifyFullArtistScreen(
                             Icon(
                                 imageVector = Icons.Default.PlayArrow,
                                 contentDescription = "Play",
-                                tint = Color.Black,
+                                tint = Color(0xFF0A0B10),
                                 modifier = Modifier.size(28.dp)
                             )
                         }
@@ -5060,8 +5464,10 @@ private fun SpotifyFullAlbumScreen(
                 Box(
                     modifier = Modifier
                         .size(52.dp)
+                        .iosTouchFlex()
                         .clip(CircleShape)
-                        .background(AuraSpotifyGreen)
+                        .background(Color.White)
+                        .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
                         .clickable {
                             if (album.tracks.isNotEmpty()) {
                                 onPlayTrack(album.tracks.first(), album.tracks)
@@ -5072,7 +5478,7 @@ private fun SpotifyFullAlbumScreen(
                     Icon(
                         imageVector = Icons.Default.PlayArrow,
                         contentDescription = "Play Album",
-                        tint = Color.Black,
+                        tint = Color(0xFF0A0B10),
                         modifier = Modifier.size(30.dp)
                     )
                 }
@@ -5102,7 +5508,7 @@ private fun SpotifyFullAlbumScreen(
                     ) {
                         Text(
                             text = if (isPersian) "نمایش بیشتر (${album.tracks.size - visibleLimit})" else "Load More (${album.tracks.size - visibleLimit})",
-                            color = AuraSpotifyGreen
+                            color = Color.White
                         )
                     }
                 }
@@ -5161,8 +5567,8 @@ private fun SpotifyCategoryPlaylistScreen(
                             }
                         },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = AuraSpotifyGreen,
-                            contentColor = Color.Black
+                            containerColor = Color.White,
+                            contentColor = Color(0xFF0A0B10)
                         ),
                         shape = RoundedCornerShape(50)
                     ) {
@@ -5200,7 +5606,7 @@ private fun SpotifyCategoryPlaylistScreen(
                     ) {
                         Text(
                             text = if (isPersian) "نمایش بیشتر" else "Load More",
-                            color = AuraSpotifyGreen
+                            color = Color.White
                         )
                     }
                 }
@@ -5289,10 +5695,12 @@ private fun SpotifyTrackRowItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .padding(horizontal = 14.dp, vertical = 3.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (isPlaying) Color.White.copy(alpha = 0.08f) else Color.Transparent)
+            .iosTouchFlex(pressedScale = 0.98f, glowColor = Color.White, glowAlpha = 0.16f)
             .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 8.dp),
+            .padding(horizontal = 6.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         CloudTrackCoverBox(
@@ -5300,7 +5708,7 @@ private fun SpotifyTrackRowItem(
             trackId = effectiveTrack.id,
             fallbackName = SmartArtistParser.extractPrimaryArtist(effectiveTrack.artist, effectiveTrack.title),
             size = 48.dp,
-            shape = RoundedCornerShape(6.dp)
+            shape = RoundedCornerShape(10.dp)
         )
 
         Spacer(modifier = Modifier.width(12.dp))
@@ -5308,9 +5716,9 @@ private fun SpotifyTrackRowItem(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = effectiveTrack.title,
-                color = if (isPlaying) AuraSpotifyGreen else Color.White,
-                fontSize = 15.sp,
-                fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.Medium,
+                color = if (isPlaying) Color(0xFF5EEAD4) else Color.White,
+                fontSize = 14.5.sp,
+                fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -5318,7 +5726,7 @@ private fun SpotifyTrackRowItem(
             Text(
                 text = "${effectiveTrack.artist} • ${effectiveTrack.album}",
                 color = TextSecondary,
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -5382,10 +5790,11 @@ private fun HubSectionHeader(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
+    val haptic = LocalHapticFeedback.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -5393,8 +5802,9 @@ private fun HubSectionHeader(
             Text(
                 text = title,
                 color = Color.White,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold
+                fontSize = 20.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.3).sp
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
@@ -5405,16 +5815,30 @@ private fun HubSectionHeader(
             }
         }
         if (!actionLabel.isNullOrBlank() && onAction != null) {
-            Text(
-                text = actionLabel,
-                color = TextSecondary,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
+            Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .clickable(onClick = onAction)
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-            )
+                    .liquidGlass(
+                        shape = RoundedCornerShape(50),
+                        thickness = GlassThickness.THIN,
+                        tintColor = Color.White,
+                        tintAlpha = 0.09f,
+                        borderWidth = 0.85.dp,
+                        accentColor = Color.White.copy(alpha = 0.26f)
+                    )
+                    .iosTouchFlex(pressedScale = 0.92f, glowColor = Color.White, glowAlpha = 0.22f)
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onAction()
+                    }
+                    .padding(horizontal = 13.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = actionLabel,
+                    color = Color.White.copy(alpha = 0.86f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
     }
 }
@@ -5481,9 +5905,9 @@ fun AuraInlinePulseLoader(isPersian: Boolean = true) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             CircularProgressIndicator(
-                color = AuraSpotifyGreen,
-                strokeWidth = 2.5.dp,
-                modifier = Modifier.size(32.dp)
+                color = Color.White,
+                strokeWidth = 2.4.dp,
+                modifier = Modifier.size(30.dp)
             )
             Text(
                 text = if (isPersian) "در حال بارگذاری آرشیو ابری..." else "Loading cloud library...",
@@ -5502,137 +5926,20 @@ fun AuraStartupPreloaderWrapper(
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    var isReady by remember {
-        mutableStateOf(
-            OnlineMusicRepository.isStartupPreloadCompleted() ||
-                OnlineMusicRepository.getMemoryCachedAppTracks().isNotEmpty()
-        )
-    }
-    var backendProgress by remember { mutableFloatStateOf(if (isReady) 1f else 0.08f) }
-    var timerProgress by remember { mutableFloatStateOf(if (isReady) 1f else 0.08f) }
-    var statusText by remember(isPersian) {
-        mutableStateOf(
-            if (isPersian) "در حال آماده‌سازی آرشیو موسیقی..."
-            else "Preparing your music library..."
-        )
-    }
 
-    val effectiveProgress = maxOf(backendProgress, timerProgress).coerceIn(0.08f, 1f)
-    val animatedProgress by animateFloatAsState(
-        targetValue = effectiveProgress,
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-        label = "StartupPreloadProgress"
-    )
-
+    // Kick off cloud preload silently in the background with ZERO blocking splash/loading overlay
     LaunchedEffect(Unit) {
-        if (!isReady) {
+        if (!OnlineMusicRepository.isStartupPreloadCompleted()) {
+            OnlineMusicRepository.markStartupPreloadCompleted()
             OnlineMusicRepository.startBackgroundPreload(
                 context = context,
                 localTracks = localTracks,
                 isPersian = isPersian
-            ) { pct, msg ->
-                backendProgress = pct
-                if (msg.isNotBlank()) {
-                    statusText = msg
-                }
-                if (pct >= 0.99f) {
-                    OnlineMusicRepository.markStartupPreloadCompleted()
-                    isReady = true
-                }
-            }
-
-            val totalTicks = 50
-            for (tick in 1..totalTicks) {
-                if (isReady || OnlineMusicRepository.isStartupPreloadCompleted()) break
-                delay(100L)
-                val fraction = tick.toFloat() / totalTicks.toFloat()
-                timerProgress = (0.08f + fraction * 0.92f).coerceIn(0.08f, 1f)
-            }
-
-            timerProgress = 1f
-            backendProgress = 1f
-            OnlineMusicRepository.markStartupPreloadCompleted()
-            isReady = true
+            ) { _, _ -> }
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        content()
-
-        AnimatedVisibility(
-            visible = !isReady,
-            exit = fadeOut(animationSpec = tween(320, easing = FastOutSlowInEasing))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(AuraCanvas)
-                    .clickable(enabled = false) {},
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    modifier = Modifier
-                        .widthIn(max = 300.dp)
-                        .fillMaxWidth(0.82f)
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(72.dp)
-                            .clip(CircleShape)
-                            .background(AuraSpotifyGreen),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.GraphicEq,
-                            contentDescription = "Aura Music",
-                            tint = Color.Black,
-                            modifier = Modifier.size(38.dp)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    Text(
-                        text = "Aura Music",
-                        color = Color.White,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Text(
-                        text = statusText,
-                        color = TextSecondary,
-                        fontSize = 12.5.sp,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(AuraSurfaceElevated)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(animatedProgress.coerceIn(0.08f, 1f))
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(50))
-                                .background(AuraSpotifyGreen)
-                        )
-                    }
-                }
-            }
-        }
-    }
+    content()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -5673,7 +5980,7 @@ fun SongRequestModalSheet(
             )
             Text(
                 text = "سهمیه باقی‌مانده امروز شما: $remainingQuota از ۳ درخواست",
-                color = AuraSpotifyGreen,
+                color = Color.White.copy(alpha = 0.72f),
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.Medium
             )
@@ -5686,7 +5993,7 @@ fun SongRequestModalSheet(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Color.White,
                     unfocusedTextColor = Color.White,
-                    focusedBorderColor = AuraSpotifyGreen
+                    focusedBorderColor = Color.White.copy(alpha = 0.75f)
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -5698,7 +6005,7 @@ fun SongRequestModalSheet(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Color.White,
                     unfocusedTextColor = Color.White,
-                    focusedBorderColor = AuraSpotifyGreen
+                    focusedBorderColor = Color.White.copy(alpha = 0.75f)
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -5710,7 +6017,7 @@ fun SongRequestModalSheet(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Color.White,
                     unfocusedTextColor = Color.White,
-                    focusedBorderColor = AuraSpotifyGreen
+                    focusedBorderColor = Color.White.copy(alpha = 0.75f)
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -5718,7 +6025,7 @@ fun SongRequestModalSheet(
             if (!feedback.isNullOrBlank()) {
                 Text(
                     text = feedback!!,
-                    color = AuraSpotifyGreen,
+                    color = Color.White.copy(alpha = 0.88f),
                     fontSize = 13.sp
                 )
             }
@@ -5749,8 +6056,8 @@ fun SongRequestModalSheet(
                     .height(48.dp),
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = AuraSpotifyGreen,
-                    contentColor = Color.Black
+                    containerColor = Color.White,
+                    contentColor = Color(0xFF0A0B10)
                 )
             ) {
                 if (isSending) {

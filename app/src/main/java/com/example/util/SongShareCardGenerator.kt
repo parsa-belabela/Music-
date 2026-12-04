@@ -1,9 +1,13 @@
 package com.example.util
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.*
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
@@ -27,6 +31,9 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
+/**
+ * Legacy enum preserved intact for LyricsView.kt backward compatibility.
+ */
 enum class StoryBackgroundStyle(val index: Int, val labelEn: String, val labelFa: String) {
     DYNAMIC_AMBIENT_BLUR(0, "Dynamic Ambient Blur", "بلور پویا از کاور"),
     MIDNIGHT_NEON_AURA(1, "Midnight Neon Aura", "نئون نیمه‌شب"),
@@ -36,6 +43,29 @@ enum class StoryBackgroundStyle(val index: Int, val labelEn: String, val labelFa
         fun fromIndex(index: Int): StoryBackgroundStyle {
             val mod = ((index % entries.size) + entries.size) % entries.size
             return entries.firstOrNull { it.index == mod } ?: DYNAMIC_AMBIENT_BLUR
+        }
+    }
+}
+
+/**
+ * iOS 26 Pure Liquid Glass Share Studio themes (4 flagship modes).
+ */
+enum class ShareStudioTheme(
+    val index: Int,
+    val musicLabel: String,
+    val lyricsLabel: String
+) {
+    LIQUID_GLASS(0, "Liquid Glass", "Apple Lyrics"),
+    AMBIENT_MESH(1, "Ambient Mesh", "Liquid Glass"),
+    MIDNIGHT_VINYL(2, "Midnight Vinyl", "Ambient Mesh"),
+    EDITORIAL(3, "Editorial", "Vinyl Dark");
+
+    fun labelForMode(isLyricsMode: Boolean): String = if (isLyricsMode) lyricsLabel else musicLabel
+
+    companion object {
+        fun fromIndex(index: Int): ShareStudioTheme {
+            val mod = ((index % entries.size) + entries.size) % entries.size
+            return entries.firstOrNull { it.index == mod } ?: LIQUID_GLASS
         }
     }
 }
@@ -50,7 +80,11 @@ object SongShareCardGenerator {
 
     private fun loadStoryTypeface(context: Context, isPersian: Boolean, style: Int = Typeface.BOLD): Typeface {
         return try {
-            val fontRes = if (style == Typeface.BOLD) R.font.vazirmatn_bold else R.font.vazirmatn_semibold
+            val fontRes = when {
+                style == Typeface.BOLD -> R.font.vazirmatn_bold
+                isPersian -> R.font.vazirmatn_semibold
+                else -> R.font.vazirmatn_medium
+            }
             val base = ResourcesCompat.getFont(context, fontRes)
             base ?: Typeface.create(Typeface.SANS_SERIF, style)
         } catch (_: Exception) {
@@ -117,7 +151,8 @@ object SongShareCardGenerator {
     fun saveStoryBitmapToCacheUri(
         context: Context,
         bitmap: Bitmap,
-        trackId: String
+        trackId: String,
+        asPng: Boolean = false
     ): Uri? {
         return try {
             val softBitmap = if (bitmap.config == Bitmap.Config.HARDWARE) {
@@ -142,19 +177,118 @@ object SongShareCardGenerator {
             }
 
             val safeId = trackId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(40)
-            val file = File(storiesDir, "aura_story_${safeId}_${System.currentTimeMillis()}.jpg")
+            val ext = if (asPng) "png" else "jpg"
+            val file = File(storiesDir, "aura_story_${safeId}_${System.currentTimeMillis()}.$ext")
             FileOutputStream(file).use { fos ->
-                finalBitmap.compress(Bitmap.CompressFormat.JPEG, 92, fos)
+                if (asPng) {
+                    finalBitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                } else {
+                    finalBitmap.compress(Bitmap.CompressFormat.JPEG, 94, fos)
+                }
                 fos.flush()
             }
 
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         } catch (e: Exception) {
-            Log.e("SongShareCard", "Failed saving story JPEG: ${e.message}", e)
+            Log.e("SongShareCard", "Failed saving story image: ${e.message}", e)
             null
         }
     }
 
+    /**
+     * Renders a crisp 1080x1920 PNG for Share Studio and returns a FileProvider URI for Android Share.
+     */
+    suspend fun generateShareStudioPngUri(
+        context: Context,
+        track: Track,
+        palette: AmbientPalette,
+        selectedLyricLines: List<String> = emptyList(),
+        theme: ShareStudioTheme = ShareStudioTheme.LIQUID_GLASS,
+        preloadedCover: Bitmap? = null
+    ): Uri? = withContext(Dispatchers.IO) {
+        try {
+            val bitmap = renderShareStudioBitmap(
+                context = context,
+                track = track,
+                palette = palette,
+                selectedLyricLines = selectedLyricLines,
+                theme = theme,
+                preloadedCover = preloadedCover
+            )
+            saveStoryBitmapToCacheUri(context, bitmap, track.id, asPng = true)
+        } catch (e: Exception) {
+            Log.e("SongShareCard", "Error generating Share Studio PNG: ${e.message}", e)
+            null
+        }
+    }
+
+    /**
+     * Renders a crisp 1080x1920 PNG and saves it directly to the device Gallery via MediaStore
+     * (zero storage permissions required on Android 10+).
+     */
+    suspend fun saveShareStudioPngToGallery(
+        context: Context,
+        track: Track,
+        palette: AmbientPalette,
+        selectedLyricLines: List<String> = emptyList(),
+        theme: ShareStudioTheme = ShareStudioTheme.LIQUID_GLASS,
+        preloadedCover: Bitmap? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val bitmap = renderShareStudioBitmap(
+                context = context,
+                track = track,
+                palette = palette,
+                selectedLyricLines = selectedLyricLines,
+                theme = theme,
+                preloadedCover = preloadedCover
+            )
+            val safeTitle = track.title.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(32).ifBlank { "track" }
+            val fileName = "AuraMusic_${safeTitle}_${System.currentTimeMillis()}.png"
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val contentValues = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/AuraMusic")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
+                    ?: return@withContext false
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                        out.flush()
+                    } ?: return@withContext false
+                    contentValues.clear()
+                    contentValues.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    resolver.update(uri, contentValues, null, null)
+                    true
+                } catch (e: Exception) {
+                    try { resolver.delete(uri, null, null) } catch (_: Exception) {}
+                    Log.e("SongShareCard", "MediaStore write failed: ${e.message}", e)
+                    false
+                }
+            } else {
+                val appPics = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.cacheDir
+                val dir = File(appPics, "AuraMusic").apply { if (!exists()) mkdirs() }
+                val file = File(dir, fileName)
+                FileOutputStream(file).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    out.flush()
+                }
+                true
+            }
+        } catch (e: Exception) {
+            Log.e("SongShareCard", "Error saving Share Studio PNG to gallery: ${e.message}", e)
+            false
+        }
+    }
+
+    /**
+     * Backward-compatible entrypoint used by LyricsView.kt.
+     */
     suspend fun generateSongCardBitmap(
         context: Context,
         track: Track,
@@ -167,50 +301,72 @@ object SongShareCardGenerator {
         preloadedCover: Bitmap? = null
     ): Uri? = withContext(Dispatchers.IO) {
         try {
-            val width = 1080
-            val height = 1920
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-
-            val loadedArtBmp = preloadedCover?.let {
-                if (it.config == Bitmap.Config.HARDWARE) it.copy(Bitmap.Config.ARGB_8888, false) else it
-            } ?: loadSoftwareCoverBitmap(context, track)
-
             val cleanLyrics = rememberCleanLyrics(selectedLyricLines, lyricSnippet)
-
-            val style = StoryBackgroundStyle.fromIndex(styleIndex)
-            drawStoryBackground(
-                canvas = canvas,
-                width = width,
-                height = height,
-                style = style,
-                coverBitmap = loadedArtBmp,
-                palette = palette
-            )
-
-            drawCenterpieceLiquidGlassCard(
+            val theme = ShareStudioTheme.fromIndex(styleIndex)
+            val bitmap = renderShareStudioBitmap(
                 context = context,
-                canvas = canvas,
-                width = width,
-                height = height,
                 track = track,
-                coverBitmap = loadedArtBmp,
                 palette = palette,
-                lyricLines = cleanLyrics
+                selectedLyricLines = cleanLyrics,
+                theme = theme,
+                preloadedCover = preloadedCover
             )
-
-            drawLuxuryAuraBrandingPill(
-                context = context,
-                canvas = canvas,
-                width = width,
-                height = height
-            )
-
-            saveStoryBitmapToCacheUri(context, bitmap, track.id)
+            saveStoryBitmapToCacheUri(context, bitmap, track.id, asPng = false)
         } catch (e: Exception) {
             Log.e("SongShareCard", "Error generating 9:16 story card: ${e.message}", e)
             null
         }
+    }
+
+    private suspend fun renderShareStudioBitmap(
+        context: Context,
+        track: Track,
+        palette: AmbientPalette,
+        selectedLyricLines: List<String>,
+        theme: ShareStudioTheme,
+        preloadedCover: Bitmap?
+    ): Bitmap {
+        val width = 1080
+        val height = 1920
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        val loadedArtBmp = preloadedCover?.let {
+            if (it.config == Bitmap.Config.HARDWARE) it.copy(Bitmap.Config.ARGB_8888, false) else it
+        } ?: loadSoftwareCoverBitmap(context, track)
+
+        val cleanLyrics = rememberCleanLyrics(selectedLyricLines, null)
+
+        drawShareStudioBackground(
+            canvas = canvas,
+            width = width,
+            height = height,
+            theme = theme,
+            coverBitmap = loadedArtBmp,
+            palette = palette
+        )
+
+        drawCenterpieceLiquidGlassPlaque(
+            context = context,
+            canvas = canvas,
+            width = width,
+            height = height,
+            track = track,
+            coverBitmap = loadedArtBmp,
+            palette = palette,
+            lyricLines = cleanLyrics,
+            theme = theme
+        )
+
+        drawMinimalAuraBrandingPill(
+            context = context,
+            canvas = canvas,
+            width = width,
+            height = height,
+            isLyricsMode = cleanLyrics.isNotEmpty()
+        )
+
+        return bitmap
     }
 
     private fun rememberCleanLyrics(selectedLyricLines: List<String>, lyricSnippet: String?): List<String> {
@@ -222,22 +378,24 @@ object SongShareCardGenerator {
         return emptyList()
     }
 
-    private fun drawStoryBackground(
+    private fun drawShareStudioBackground(
         canvas: Canvas,
         width: Int,
         height: Int,
-        style: StoryBackgroundStyle,
+        theme: ShareStudioTheme,
         coverBitmap: Bitmap?,
         palette: AmbientPalette
     ) {
         val w = width.toFloat()
         val h = height.toFloat()
+        val primaryColor = toAndroidColor(palette.primary, 1f)
+        val secondaryColor = toAndroidColor(palette.secondary, 1f)
 
-        when (style) {
-            StoryBackgroundStyle.DYNAMIC_AMBIENT_BLUR -> {
-                canvas.drawColor(Color.parseColor("#090C15"))
+        when (theme) {
+            ShareStudioTheme.LIQUID_GLASS -> {
+                canvas.drawColor(Color.parseColor("#0B0C14"))
                 if (coverBitmap != null) {
-                    val blurred = createHeavyBlurredBitmap(coverBitmap, targetW = 180, targetH = 320, radius = 28)
+                    val blurred = createHeavyBlurredBitmap(coverBitmap, targetW = 160, targetH = 285, radius = 28)
                     val dstRect = RectF(0f, 0f, w, h)
                     val srcRatio = blurred.width.toFloat() / blurred.height.toFloat().coerceAtLeast(1f)
                     val dstRatio = w / h
@@ -250,98 +408,165 @@ object SongShareCardGenerator {
                         val yOff = (blurred.height - cropH) / 2
                         Rect(0, yOff, blurred.width, yOff + cropH)
                     }
-                    val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-                    canvas.drawBitmap(blurred, srcRect, dstRect, bmpPaint)
-                } else {
-                    val pColor = toAndroidColor(palette.primary, 0.55f)
-                    val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        shader = RadialGradient(
-                            w * 0.5f,
-                            h * 0.42f,
-                            w * 0.95f,
-                            intArrayOf(pColor, Color.parseColor("#090C15")),
-                            floatArrayOf(0f, 1f),
-                            Shader.TileMode.CLAMP
-                        )
+                    val satMatrix = ColorMatrix().apply { setSaturation(1.32f) }
+                    val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                        colorFilter = ColorMatrixColorFilter(satMatrix)
                     }
-                    canvas.drawRect(0f, 0f, w, h, glowPaint)
+                    canvas.drawBitmap(blurred, srcRect, dstRect, bmpPaint)
                 }
 
-                val vignetteCenter = Color.argb((0.52f * 255).toInt(), 9, 12, 21)
-                val vignetteMid = Color.argb((0.64f * 255).toInt(), 9, 12, 21)
-                val vignetteEdge = Color.argb((0.84f * 255).toInt(), 9, 12, 21)
+                // Lush ambient mesh color pools matching Apple Music Liquid Glass
+                val topOrb = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        w * 0.22f, h * 0.24f, w * 0.92f,
+                        intArrayOf(
+                            Color.argb(120, Color.red(primaryColor), Color.green(primaryColor), Color.blue(primaryColor)),
+                            Color.TRANSPARENT
+                        ),
+                        floatArrayOf(0f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, w, h, topOrb)
+
+                val bottomOrb = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        w * 0.80f, h * 0.78f, w * 0.95f,
+                        intArrayOf(
+                            Color.argb(128, Color.red(secondaryColor), Color.green(secondaryColor), Color.blue(secondaryColor)),
+                            Color.TRANSPARENT
+                        ),
+                        floatArrayOf(0f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, w, h, bottomOrb)
+
+                // Soft optical vignette so white typography pops cleanly
                 val vignettePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     shader = RadialGradient(
-                        w * 0.5f,
-                        h * 0.48f,
-                        h * 0.68f,
-                        intArrayOf(vignetteCenter, vignetteMid, vignetteEdge),
-                        floatArrayOf(0f, 0.62f, 1f),
+                        w * 0.5f, h * 0.48f, h * 0.74f,
+                        intArrayOf(
+                            Color.argb(48, 8, 10, 18),
+                            Color.argb(115, 8, 10, 18),
+                            Color.argb(170, 6, 7, 13)
+                        ),
+                        floatArrayOf(0f, 0.65f, 1f),
                         Shader.TileMode.CLAMP
                     )
                 }
                 canvas.drawRect(0f, 0f, w, h, vignettePaint)
             }
 
-            StoryBackgroundStyle.MIDNIGHT_NEON_AURA -> {
-                canvas.drawColor(Color.parseColor("#090C15"))
+            ShareStudioTheme.AMBIENT_MESH -> {
+                val baseGrad = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        0f, 0f, w, h,
+                        intArrayOf(Color.parseColor("#1B1028"), Color.parseColor("#0D132B"), Color.parseColor("#1D0B18")),
+                        floatArrayOf(0f, 0.52f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, w, h, baseGrad)
 
-                val purpleGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                val orb1 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     shader = RadialGradient(
-                        w * 0.18f,
-                        h * 0.20f,
-                        w * 0.92f,
-                        intArrayOf(
-                            Color.argb((0.35f * 255).toInt(), 0x7C, 0x3A, 0xED),
-                            Color.argb((0.12f * 255).toInt(), 0x7C, 0x3A, 0xED),
-                            Color.TRANSPARENT
-                        ),
+                        w * 0.16f, h * 0.20f, w * 0.95f,
+                        intArrayOf(Color.argb(185, 0xDF, 0x6F, 0x2B), Color.argb(72, 0xC8, 0x3E, 0x52), Color.TRANSPARENT),
                         floatArrayOf(0f, 0.55f, 1f),
                         Shader.TileMode.CLAMP
                     )
                 }
-                canvas.drawRect(0f, 0f, w, h, purpleGlow)
+                canvas.drawRect(0f, 0f, w, h, orb1)
 
-                val blueGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                val orb2 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     shader = RadialGradient(
-                        w * 0.85f,
-                        h * 0.80f,
-                        w * 0.92f,
-                        intArrayOf(
-                            Color.argb((0.30f * 255).toInt(), 0x25, 0x63, 0xEB),
-                            Color.argb((0.10f * 255).toInt(), 0x25, 0x63, 0xEB),
-                            Color.TRANSPARENT
-                        ),
-                        floatArrayOf(0f, 0.55f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-                }
-                canvas.drawRect(0f, 0f, w, h, blueGlow)
-            }
-
-            StoryBackgroundStyle.CRIMSON_AFTER_HOURS -> {
-                canvas.drawColor(Color.parseColor("#090508"))
-
-                val crimsonGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = RadialGradient(
-                        w * 0.5f,
-                        h * 0.44f,
-                        w * 0.98f,
-                        intArrayOf(
-                            Color.argb((0.40f * 255).toInt(), 0x99, 0x1B, 0x1B),
-                            Color.argb((0.16f * 255).toInt(), 0x99, 0x1B, 0x1B),
-                            Color.TRANSPARENT
-                        ),
+                        w * 0.85f, h * 0.42f, w * 0.88f,
+                        intArrayOf(Color.argb(170, 0x2B, 0x4E, 0xD8), Color.argb(65, 0x5A, 0x2F, 0xC4), Color.TRANSPARENT),
                         floatArrayOf(0f, 0.58f, 1f),
                         Shader.TileMode.CLAMP
                     )
                 }
-                canvas.drawRect(0f, 0f, w, h, crimsonGlow)
+                canvas.drawRect(0f, 0f, w, h, orb2)
+
+                val orb3 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        w * 0.30f, h * 0.84f, w * 0.92f,
+                        intArrayOf(
+                            Color.argb(155, Color.red(primaryColor), Color.green(primaryColor), Color.blue(primaryColor)),
+                            Color.argb(70, 0xA8, 0x22, 0x4A),
+                            Color.TRANSPARENT
+                        ),
+                        floatArrayOf(0f, 0.55f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, w, h, orb3)
+            }
+
+            ShareStudioTheme.MIDNIGHT_VINYL -> {
+                canvas.drawColor(Color.parseColor("#06070B"))
+
+                val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        w * 0.5f, h * 0.46f, w * 0.92f,
+                        intArrayOf(
+                            Color.argb(95, Color.red(primaryColor), Color.green(primaryColor), Color.blue(primaryColor)),
+                            Color.argb(46, 0x2C, 0x35, 0x58),
+                            Color.TRANSPARENT
+                        ),
+                        floatArrayOf(0f, 0.48f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, w, h, glow)
+
+                // Subtle architectural concentric vinyl grooves
+                val groovePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 2f
+                    color = Color.argb(18, 255, 255, 255)
+                }
+                val cx = w * 0.5f
+                val cy = h * 0.47f
+                for (r in 360..1180 step 42) {
+                    canvas.drawCircle(cx, cy, r.toFloat(), groovePaint)
+                }
+            }
+
+            ShareStudioTheme.EDITORIAL -> {
+                val base = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        0f, 0f, 0f, h,
+                        intArrayOf(
+                            Color.parseColor("#1D161A"),
+                            Color.parseColor("#121015"),
+                            Color.parseColor("#0A090C")
+                        ),
+                        floatArrayOf(0f, 0.55f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, w, h, base)
+
+                val warmAccent = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        w * 0.5f, h * 0.25f, w * 0.95f,
+                        intArrayOf(
+                            Color.argb(92, 0xC6, 0x8F, 0x62),
+                            Color.argb(38, Color.red(primaryColor), Color.green(primaryColor), Color.blue(primaryColor)),
+                            Color.TRANSPARENT
+                        ),
+                        floatArrayOf(0f, 0.55f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, w, h, warmAccent)
             }
         }
     }
 
-    private fun drawCenterpieceLiquidGlassCard(
+    private fun drawCenterpieceLiquidGlassPlaque(
         context: Context,
         canvas: Canvas,
         width: Int,
@@ -349,121 +574,150 @@ object SongShareCardGenerator {
         track: Track,
         coverBitmap: Bitmap?,
         palette: AmbientPalette,
-        lyricLines: List<String>
+        lyricLines: List<String>,
+        theme: ShareStudioTheme
     ) {
         val w = width.toFloat()
         val h = height.toFloat()
-
-        val cardWidth = w * 0.84f
-        val innerPad = 64f
-        val contentWidth = cardWidth - innerPad * 2f
         val hasLyrics = lyricLines.isNotEmpty()
 
-        val formattedQuote = if (hasLyrics) {
-            lyricLines.joinToString("\n")
-        } else ""
+        val cardWidth = if (hasLyrics) w * 0.84f else w * 0.78f
+        val innerPad = if (hasLyrics) 58f else 54f
+        val contentWidth = cardWidth - innerPad * 2f
+
+        val formattedQuote = if (hasLyrics) lyricLines.joinToString("\n") else ""
         val isPersianQuote = containsPersian(formattedQuote)
 
         val lyricPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = if (isPersianQuote) 52f else 50f
+            textSize = if (isPersianQuote) 60f else 56f
             typeface = loadStoryTypeface(context, isPersian = isPersianQuote, style = Typeface.BOLD)
-            setShadowLayer(14f, 0f, 4f, Color.argb(180, 0, 0, 0))
+            setShadowLayer(18f, 0f, 4f, Color.argb(145, 0, 0, 0))
         }
 
         val lyricLayout = if (hasLyrics) {
             StaticLayout.Builder
                 .obtain(formattedQuote, 0, formattedQuote.length, lyricPaint, contentWidth.toInt())
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
                 .setTextDirection(
                     if (isPersianQuote) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR
                 )
-                .setLineSpacing(16f, if (isPersianQuote) 1.22f else 1.15f)
+                .setLineSpacing(22f, if (isPersianQuote) 1.24f else 1.16f)
                 .setIncludePad(false)
                 .build()
         } else null
 
         val lyricsBlockHeight = lyricLayout?.height?.toFloat() ?: 0f
 
-        val coverSize = if (hasLyrics) 210f else contentWidth
-        val headerBlockHeight = if (hasLyrics) coverSize else (coverSize + 54f + 66f + 14f + 46f)
-        val dividerAndLyricsHeight = if (hasLyrics) (44f + 2f + 48f + lyricsBlockHeight) else 0f
+        val coverSize = if (hasLyrics) 148f else contentWidth
+        val cardHeight = if (hasLyrics) {
+            val minLyricsBody = max(lyricsBlockHeight + 180f, 480f)
+            innerPad + coverSize + 40f + 2f + minLyricsBody + innerPad
+        } else {
+            // Music Card: STRICTLY Cover Art + Bold Title + Muted Artist (NO waveform bar!)
+            innerPad + coverSize + 58f + 62f + 16f + 46f + innerPad
+        }
 
-        val cardHeight = innerPad + headerBlockHeight + dividerAndLyricsHeight + innerPad
         val cardLeft = (w - cardWidth) / 2f
-        val cardTop = (h - cardHeight) / 2f - 24f
+        val cardTop = (h - cardHeight) / 2f - 42f
         val cardRect = RectF(cardLeft, cardTop, cardLeft + cardWidth, cardTop + cardHeight)
-        val cardCorner = 84f
+        val cardCorner = 78f
 
+        // 1. Ambient elevation shadow beneath floating glass plaque
         val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(175, 0, 0, 0)
-            maskFilter = BlurMaskFilter(74f, BlurMaskFilter.Blur.NORMAL)
+            color = Color.argb(148, 0, 0, 0)
+            maskFilter = BlurMaskFilter(76f, BlurMaskFilter.Blur.NORMAL)
         }
         canvas.drawRoundRect(
-            RectF(cardRect.left + 6f, cardRect.top + 28f, cardRect.right - 6f, cardRect.bottom + 34f),
+            RectF(cardRect.left + 8f, cardRect.top + 32f, cardRect.right - 8f, cardRect.bottom + 36f),
             cardCorner,
             cardCorner,
             shadowPaint
         )
 
+        // 2. Translucent frosted Liquid Glass fill
+        val glassAlphaTop = if (theme == ShareStudioTheme.MIDNIGHT_VINYL || theme == ShareStudioTheme.EDITORIAL) 0.16f else 0.20f
+        val glassAlphaBottom = if (theme == ShareStudioTheme.MIDNIGHT_VINYL || theme == ShareStudioTheme.EDITORIAL) 0.10f else 0.12f
+        val darkFrostBase = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb((0.26f * 255).toInt(), 14, 17, 28)
+        }
+        canvas.drawRoundRect(cardRect, cardCorner, cardCorner, darkFrostBase)
+
         val glassBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
-                cardRect.left,
-                cardRect.top,
-                cardRect.left,
-                cardRect.bottom,
+                cardRect.left, cardRect.top, cardRect.right, cardRect.bottom,
                 intArrayOf(
-                    Color.argb((0.80f * 255).toInt(), 0x1A, 0x20, 0x35),
-                    Color.argb((0.90f * 255).toInt(), 0x0D, 0x11, 0x1D)
+                    Color.argb((glassAlphaTop * 255).toInt(), 255, 255, 255),
+                    Color.argb((0.06f * 255).toInt(), 255, 255, 255),
+                    Color.argb((glassAlphaBottom * 255).toInt(), 255, 255, 255)
                 ),
-                null,
+                floatArrayOf(0f, 0.52f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
         canvas.drawRoundRect(cardRect, cardCorner, cardCorner, glassBgPaint)
 
+        // 3. Signature iOS 26 Specular Rim + Bright Corner Catch-Lights
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 3.6f
+            strokeWidth = 3.5f
             shader = LinearGradient(
-                cardRect.left,
-                cardRect.top,
-                cardRect.right,
-                cardRect.bottom,
+                cardRect.left, cardRect.top, cardRect.right, cardRect.bottom,
                 intArrayOf(
-                    Color.argb((0.30f * 255).toInt(), 255, 255, 255),
-                    Color.argb((0.05f * 255).toInt(), 255, 255, 255)
+                    Color.argb(175, 255, 255, 255),
+                    Color.argb(65, 255, 255, 255),
+                    Color.argb(145, 255, 255, 255)
                 ),
-                null,
+                floatArrayOf(0f, 0.5f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
         canvas.drawRoundRect(cardRect, cardCorner, cardCorner, borderPaint)
+
+        // Top-left & bottom-right luminous specular catch-light bloom
+        val catchLightTopLeft = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 7f
+            maskFilter = BlurMaskFilter(14f, BlurMaskFilter.Blur.NORMAL)
+            shader = RadialGradient(
+                cardRect.left + cardWidth * 0.25f,
+                cardRect.top + 8f,
+                cardWidth * 0.42f,
+                intArrayOf(Color.argb(215, 255, 255, 255), Color.TRANSPARENT),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRoundRect(cardRect, cardCorner, cardCorner, catchLightTopLeft)
+
+        val catchLightBottom = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 7f
+            maskFilter = BlurMaskFilter(14f, BlurMaskFilter.Blur.NORMAL)
+            shader = RadialGradient(
+                cardRect.left + cardWidth * 0.62f,
+                cardRect.bottom - 8f,
+                cardWidth * 0.40f,
+                intArrayOf(Color.argb(200, 255, 255, 255), Color.TRANSPARENT),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRoundRect(cardRect, cardCorner, cardCorner, catchLightBottom)
 
         var currentY = cardRect.top + innerPad
         val isTitlePersian = containsPersian(track.title)
         val isArtistPersian = containsPersian(track.artist)
 
         if (hasLyrics) {
+            // Compact Apple Lyrics Header: 148px Cover + Title + Artist
             val coverRect = RectF(
                 cardRect.left + innerPad,
                 currentY,
                 cardRect.left + innerPad + coverSize,
                 currentY + coverSize
             )
-            val coverCorner = 44f
-
-            val coverShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(140, 0, 0, 0)
-                maskFilter = BlurMaskFilter(32f, BlurMaskFilter.Blur.NORMAL)
-            }
-            canvas.drawRoundRect(
-                RectF(coverRect.left + 4f, coverRect.top + 12f, coverRect.right - 4f, coverRect.bottom + 14f),
-                coverCorner,
-                coverCorner,
-                coverShadowPaint
-            )
-
+            val coverCorner = 34f
             drawRoundedBitmapOrPlaceholder(
                 canvas = canvas,
                 bmp = coverBitmap,
@@ -472,59 +726,61 @@ object SongShareCardGenerator {
                 fallbackColor = toAndroidColor(palette.primary, 1f)
             )
 
-            val textLeft = coverRect.right + 38f
+            val textLeft = coverRect.right + 34f
             val availableTextW = (cardRect.right - innerPad - textLeft).coerceAtLeast(100f)
 
             val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
-                textSize = 52f
+                textSize = 46f
                 typeface = loadStoryTypeface(context, isPersian = isTitlePersian, style = Typeface.BOLD)
             }
             val artistPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb((0.72f * 255).toInt(), 255, 255, 255)
-                textSize = 38f
+                color = Color.argb((0.76f * 255).toInt(), 255, 255, 255)
+                textSize = 35f
                 typeface = loadStoryTypeface(context, isPersian = isArtistPersian, style = Typeface.NORMAL)
             }
 
             val cleanTitle = TextUtils.ellipsize(track.title, titlePaint, availableTextW, TextUtils.TruncateAt.END).toString()
             val cleanArtist = TextUtils.ellipsize(track.artist, artistPaint, availableTextW, TextUtils.TruncateAt.END).toString()
 
-            val titleY = coverRect.centerY() - 12f
-            val artistY = coverRect.centerY() + 44f
-            canvas.drawText(cleanTitle, textLeft, titleY, titlePaint)
-            canvas.drawText(cleanArtist, textLeft, artistY, artistPaint)
+            canvas.drawText(cleanTitle, textLeft, coverRect.centerY() - 10f, titlePaint)
+            canvas.drawText(cleanArtist, textLeft, coverRect.centerY() + 40f, artistPaint)
 
-            currentY = coverRect.bottom + 44f
+            currentY = coverRect.bottom + 40f
 
+            // Subtle Hairline Divider
             val divPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(30, 255, 255, 255)
+                color = Color.argb(46, 255, 255, 255)
                 strokeWidth = 2f
             }
             canvas.drawLine(cardRect.left + innerPad, currentY, cardRect.right - innerPad, currentY, divPaint)
 
-            currentY += 48f
-
+            // Vertically centered bold Lyrics quote
             if (lyricLayout != null) {
+                val remainingTop = currentY + 2f
+                val remainingBottom = cardRect.bottom - innerPad
+                val centeredY = remainingTop + ((remainingBottom - remainingTop - lyricsBlockHeight) / 2f).coerceAtLeast(36f)
                 canvas.save()
-                canvas.translate(cardRect.left + innerPad, currentY)
+                canvas.translate(cardRect.left + innerPad, centeredY)
                 lyricLayout.draw(canvas)
                 canvas.restore()
             }
         } else {
+            // Music Card Mode: Razor-sharp Rounded Cover Art + Bold Title + Muted Artist (ZERO waveform bar)
             val coverRect = RectF(
                 cardRect.left + innerPad,
                 currentY,
                 cardRect.left + innerPad + coverSize,
                 currentY + coverSize
             )
-            val coverCorner = 60f
+            val coverCorner = 54f
 
             val coverShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(145, 0, 0, 0)
-                maskFilter = BlurMaskFilter(48f, BlurMaskFilter.Blur.NORMAL)
+                color = Color.argb(130, 0, 0, 0)
+                maskFilter = BlurMaskFilter(44f, BlurMaskFilter.Blur.NORMAL)
             }
             canvas.drawRoundRect(
-                RectF(coverRect.left + 6f, coverRect.top + 20f, coverRect.right - 6f, coverRect.bottom + 22f),
+                RectF(coverRect.left + 6f, coverRect.top + 18f, coverRect.right - 6f, coverRect.bottom + 20f),
                 coverCorner,
                 coverCorner,
                 coverShadowPaint
@@ -538,110 +794,119 @@ object SongShareCardGenerator {
                 fallbackColor = toAndroidColor(palette.primary, 1f)
             )
 
-            val coverHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val coverRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = 2.5f
                 shader = LinearGradient(
-                    coverRect.left,
-                    coverRect.top,
-                    coverRect.right,
-                    coverRect.bottom,
-                    intArrayOf(
-                        Color.argb(56, 255, 255, 255),
-                        Color.argb(8, 255, 255, 255)
-                    ),
+                    coverRect.left, coverRect.top, coverRect.right, coverRect.bottom,
+                    intArrayOf(Color.argb(72, 255, 255, 255), Color.argb(12, 255, 255, 255)),
                     null,
                     Shader.TileMode.CLAMP
                 )
             }
-            canvas.drawRoundRect(coverRect, coverCorner, coverCorner, coverHighlightPaint)
+            canvas.drawRoundRect(coverRect, coverCorner, coverCorner, coverRimPaint)
 
             val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
-                textSize = 60f
+                textSize = 58f
+                textAlign = Paint.Align.CENTER
                 typeface = loadStoryTypeface(context, isPersian = isTitlePersian, style = Typeface.BOLD)
             }
             val artistPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb((0.72f * 255).toInt(), 255, 255, 255)
-                textSize = 42f
+                color = Color.argb((0.76f * 255).toInt(), 255, 255, 255)
+                textSize = 40f
+                textAlign = Paint.Align.CENTER
                 typeface = loadStoryTypeface(context, isPersian = isArtistPersian, style = Typeface.NORMAL)
             }
 
             val cleanTitle = TextUtils.ellipsize(track.title, titlePaint, coverSize, TextUtils.TruncateAt.END).toString()
             val cleanArtist = TextUtils.ellipsize(track.artist, artistPaint, coverSize, TextUtils.TruncateAt.END).toString()
 
-            val titleBaselineY = coverRect.bottom + 54f + 50f
-            canvas.drawText(cleanTitle, coverRect.left, titleBaselineY, titlePaint)
+            val titleBaselineY = coverRect.bottom + 94f
+            canvas.drawText(cleanTitle, cardRect.centerX(), titleBaselineY, titlePaint)
 
             val artistBaselineY = titleBaselineY + 56f
-            canvas.drawText(cleanArtist, coverRect.left, artistBaselineY, artistPaint)
+            canvas.drawText(cleanArtist, cardRect.centerX(), artistBaselineY, artistPaint)
         }
     }
 
-    private fun drawLuxuryAuraBrandingPill(
+    private fun drawMinimalAuraBrandingPill(
         context: Context,
         canvas: Canvas,
         width: Int,
-        height: Int
+        height: Int,
+        isLyricsMode: Boolean
     ) {
         val w = width.toFloat()
         val h = height.toFloat()
 
         val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 33f
+            color = Color.argb(235, 255, 255, 255)
+            textSize = 31f
             typeface = loadStoryTypeface(context, isPersian = false, style = Typeface.BOLD)
-            letterSpacing = 0.22f
+            letterSpacing = 0.16f
         }
         val label = "AURA MUSIC"
         val textWidth = textPaint.measureText(label)
-        val iconWidth = 36f
-        val iconGap = 20f
-        val padH = 48f
-        val padV = 24f
+        val iconWidth = 42f
+        val iconGap = 18f
+        val padH = 38f
+        val padV = 22f
 
         val pillWidth = padH * 2f + iconWidth + iconGap + textWidth
-        val pillHeight = 42f + padV * 2f
+        val pillHeight = 40f + padV * 2f
         val pillLeft = (w - pillWidth) / 2f
-        val pillBottom = h - 110f
+        val pillBottom = h - 126f
         val pillTop = pillBottom - pillHeight
         val pillRect = RectF(pillLeft, pillTop, pillLeft + pillWidth, pillBottom)
         val pillRadius = pillHeight / 2f
 
         val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb((0.08f * 255).toInt(), 255, 255, 255)
+            color = Color.argb((0.15f * 255).toInt(), 255, 255, 255)
         }
         canvas.drawRoundRect(pillRect, pillRadius, pillRadius, pillBgPaint)
 
         val pillBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.5f
-            color = Color.argb((0.18f * 255).toInt(), 255, 255, 255)
+            strokeWidth = 2f
+            color = Color.argb((0.30f * 255).toInt(), 255, 255, 255)
         }
         canvas.drawRoundRect(pillRect, pillRadius, pillRadius, pillBorderPaint)
 
-        val eqStartX = pillRect.left + padH
-        val eqCenterY = pillRect.centerY()
-        val barHeights = floatArrayOf(16f, 30f, 22f, 34f, 18f)
-        val eqBarW = 4.5f
-        val eqBarGap = 3.2f
-        val eqPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-        }
-        for (i in barHeights.indices) {
-            val bh = barHeights[i]
-            val bx = eqStartX + i * (eqBarW + eqBarGap)
-            canvas.drawRoundRect(
-                RectF(bx, eqCenterY - bh / 2f, bx + eqBarW, eqCenterY + bh / 2f),
-                eqBarW / 2f,
-                eqBarW / 2f,
-                eqPaint
-            )
-        }
-
         val fm = textPaint.fontMetrics
         val textBaseline = pillRect.centerY() - (fm.ascent + fm.descent) / 2f
-        canvas.drawText(label, eqStartX + iconWidth + iconGap, textBaseline, textPaint)
+        val eqCenterY = pillRect.centerY()
+        val barHeights = floatArrayOf(12f, 24f, 34f, 20f, 28f, 14f)
+        val eqBarW = 4.2f
+        val eqBarGap = 3.0f
+        val eqPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(235, 255, 255, 255)
+        }
+
+        if (isLyricsMode) {
+            val textX = pillRect.left + padH
+            canvas.drawText(label, textX, textBaseline, textPaint)
+            val eqStartX = textX + textWidth + iconGap
+            for (i in barHeights.indices) {
+                val bh = barHeights[i]
+                val bx = eqStartX + i * (eqBarW + eqBarGap)
+                canvas.drawRoundRect(
+                    RectF(bx, eqCenterY - bh / 2f, bx + eqBarW, eqCenterY + bh / 2f),
+                    eqBarW / 2f, eqBarW / 2f, eqPaint
+                )
+            }
+        } else {
+            val eqStartX = pillRect.left + padH
+            for (i in barHeights.indices) {
+                val bh = barHeights[i]
+                val bx = eqStartX + i * (eqBarW + eqBarGap)
+                canvas.drawRoundRect(
+                    RectF(bx, eqCenterY - bh / 2f, bx + eqBarW, eqCenterY + bh / 2f),
+                    eqBarW / 2f, eqBarW / 2f, eqPaint
+                )
+            }
+            canvas.drawText(label, eqStartX + iconWidth + iconGap, textBaseline, textPaint)
+        }
     }
 
     private fun toAndroidColor(composeColor: androidx.compose.ui.graphics.Color, alphaMultiplier: Float): Int {
@@ -688,7 +953,7 @@ object SongShareCardGenerator {
                 textSize = rect.width() * 0.30f
                 textAlign = Paint.Align.CENTER
             }
-            canvas.drawText("♪", rect.centerX(), rect.centerY() + rect.width() * 0.1f, notePaint)
+            canvas.drawText("A", rect.centerX(), rect.centerY() + rect.width() * 0.1f, notePaint)
         }
     }
 

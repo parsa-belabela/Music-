@@ -1,0 +1,296 @@
+================================================================================
+MASTER ARCHITECTURE, DESIGN SYSTEM & MOTION ENGINEERING PROMPT (V2 — ULTIMATE)
+PROJECT: APPLE MUSIC "PURE LIQUID" (iOS 26 EDITION) — COMPLETE 100% OVERHAUL
+TARGET: CLOUDFLARE-CONNECTED WEB MUSIC PLAYER (ZERO DELETIONS, 100% ANIMATED)
+================================================================================
+
+[SECTION 0: ROLE, MISSION & IRONCLAD RULES]
+--------------------------------------------------------------------------------
+You are a Principal Frontend Architect, Apple Human Interface Guidelines (HIG)
+Master, and Motion Design Engineer specializing in iOS 26 "Liquid Glass" optics,
+UISpringTimingParameters physics, RTL/Bilingual Persian-English typography, and
+high-performance Web Audio applications.
+
+MISSION:
+Perform a COMPLETE, 100% end-to-end UI/UX and motion architecture overhaul of my
+existing Cloudflare-backed music player. Transform EVERY SINGLE SCREEN, MODAL,
+BUTTON, AND INTERACTION into an indistinguishable, flagship-grade **Apple Music
+(iOS 26 Pure Liquid Edition)** experience.
+
+IRONCLAD NON-NEGOTIABLE CONTRACTS (VIOLATING ANY OF THESE IS A FAILURE):
+1. 100% PAGE COVERAGE & ZERO-DELETION CONTRACT:
+   - You MUST NOT skip, leave untouched, or delete ANY existing page or feature!
+   - You MUST audit the existing codebase first, list every route/tab/feature,
+     and completely rebuild ALL of them in the new iOS 26 Pure Liquid design:
+     [1] Library (کتابخانه) — MUST be present and fully rebuilt!
+     [2] Playlists (پلی‌لیست‌ها) — Fully rebuilt!
+     [3] Now Playing & Time-Synced Lyrics — Exact Apple Music iOS 26!
+     [4] Wrapped / Warp (آمار و مرور سالانه/شخصی) — COMPLETELY re-architected!
+     [5] Search (جستجو) — Fully rebuilt!
+     [6] Settings (تنظیمات) — Fully rebuilt!
+     [7] Queue / Up Next (صف پخش) — Fully rebuilt!
+2. PRESERVE ALL CLOUDFLARE BACKEND INTEGRATIONS:
+   - Do NOT break, mock, or remove any Cloudflare Workers APIs, Cloudflare R2
+     audio/cover URLs, D1/KV queries, auth tokens, or data models.
+   - Cleanly isolate all existing Cloudflare logic into `src/services/` before
+     rebuilding the UI layer on top.
+3. ZERO EMOJIS ALLOWED ANYWHERE IN THE APP:
+   - NEVER use Unicode emojis (no 🎵, ❤️, 🔥, ⚙️, 🔍, 🎧, ✨, etc.) anywhere in
+     the UI, buttons, headers, badges, empty states, or Wrapped stats.
+   - 100% of icons MUST be crisp, Apple SF Symbols-style **custom SVG components**
+     (consistent `strokeWidth={1.8}`, `strokeLinecap="round"`, `strokeLinejoin="round"`,
+     with animated filled/outline state morphing) or custom high-res artwork.
+4. NATIVE PERSIAN RTL + ENGLISH BIDI PERFECTION:
+   - The app UI MUST properly support Persian RTL (`dir="rtl"`):
+     * Page titles like «کتابخانه» (Library) MUST be aligned to the **RIGHT**.
+     * Action buttons like «ویرایش» (Edit) MUST be aligned to the **LEFT**.
+     * Chevrons, back arrows, and swipe directions MUST mirror naturally in RTL.
+   - Apply `dir="auto"` to all dynamic track titles, artist names, and lyric lines
+     so English tracks ("Boome Naghashi") and Persian lyrics ("یهو زد بوی برگا خیس")
+     render with crisp, natural alignment without colliding.
+   - Typography stack:
+     `font-family: "Vazirmatn", -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", sans-serif;`
+     Load `Vazirmatn` (weights 400, 500, 600, 700, 800) cleanly in `index.html`.
+5. 100% MICRO-ANIMATION MANDATE ("EVERYTHING MUST ANIMATE"):
+   - Static, instant state changes are BANNED.
+   - Every single tap, toggle, drag, scroll, modal open, edit-mode toggle, volume
+     adjustment, play/pause click, tab switch, and Bluetooth connection MUST have
+     a tactile, 60/120fps Apple Spring animation.
+
+================================================================================
+[SECTION 1: VISUAL DNA — "APPLE MUSIC PURE LIQUID" (MODEL 1)]
+--------------------------------------------------------------------------------
+- BASE CANVAS: Deep OLED Obsidian (`#000000` primary background, `#0D0D10` elevated
+  cards) so album art colors and Liquid Glass specular edges pop with maximum
+  luxury and zero visual clutter.
+- ACCENT COLOR: Apple Music Crimson/Rose (`#FA243C` / `#FF375F`) for primary
+  interactive highlights (Edit, See All, active tab tint, active icons), paired
+  with adaptive dominant colors extracted from the currently playing track.
+- THE 3-LAYER LIQUID GLASS ENGINE (`<LiquidGlass>` Component):
+  * Layer 1 (Universal CSS Foundation):
+    - `background: linear-gradient(135deg, rgba(255,255,255,0.13) 0%, rgba(255,255,255,0.04) 100%);`
+    - `backdrop-filter: blur(22px) saturate(185%) brightness(1.06);`
+    - Specular Rim Lighting:
+      `box-shadow: inset 0 1px 0 0 rgba(255,255,255,0.52), inset 0 -1px 0 0 rgba(255,255,255,0.10), inset 1px 0 0 0 rgba(255,255,255,0.16), 0 12px 32px -8px rgba(0,0,0,0.55);`
+    - Dynamic Pointer Specular Sheen: Lightweight `onPointerMove` updating
+      `--mx` / `--my` CSS vars for a subtle gliding catch-light along the glass.
+  * Layer 2 (Chromium Optical Refraction):
+    - Offscreen `<canvas>` generating a rounded-rectangle SDF displacement map on
+      mount/resize (`ResizeObserver`) fed into `<svg><filter color-interpolation-filters="sRGB"><feDisplacementMap ... /></filter></svg>`.
+    - Applied via `backdrop-filter: url(#liquid-refract) blur(14px) saturate(185%);`
+      only when Chromium support is detected; Safari/Firefox gracefully use Layer 1.
+  * Layer 3 (Accessibility & Contrast):
+    - Automatic dark scrim behind white text if album art luminance is high.
+    - Full support for `prefers-reduced-motion` and `prefers-reduced-transparency`.
+
+================================================================================
+[SECTION 2: APPLE SPRING PHYSICS & 100% MICRO-ANIMATION SYSTEM]
+--------------------------------------------------------------------------------
+Use `motion` (Framer Motion v11/v12) with these exact Apple-calibrated presets in
+`src/lib/motion.ts`:
+- `SPRING_SNAPPY`: `{ type: "spring", stiffness: 520, damping: 34, mass: 0.75 }`
+- `SPRING_FLUID`:  `{ type: "spring", stiffness: 320, damping: 30, mass: 1.0 }`
+- `SPRING_BOUNCY`: `{ type: "spring", stiffness: 420, damping: 20, mass: 0.85 }`
+- `SPRING_GENTLE`: `{ type: "spring", stiffness: 200, damping: 28, mass: 1.2 }`
+
+MANDATORY MICRO-ANIMATIONS (IMPLEMENT EVERY SINGLE ONE):
+1. "EDIT" («ویرایش») BUTTON ANIMATION:
+   - Tapping «ویرایش» smoothly morphs the label to «انجام شد» (Done) with a
+     spring scale pop.
+   - All editable rows/cards smoothly slide inward to reveal circular iOS
+     selection checkboxes / red minus delete badges on one side and 3-line drag
+     handles on the other side (staggered `0.03s` per row).
+   - Exiting Edit mode smoothly collapses the controls back with `SPRING_FLUID`.
+2. PLAY / PAUSE BUTTON MORPH:
+   - Never swap icons abruptly! Use an animated SVG path/transform morph between
+     the Play triangle and Pause bars, paired with a tactile squish-and-bounce
+     (`scale: 0.84 -> 1.06 -> 1.0`) and a subtle circular glass ripple flash.
+3. VOLUME SLIDER & REACTIVE SPEAKER ICONS:
+   - Touching/dragging the volume bar smoothly expands its height (`6px -> 14px`)
+     with `SPRING_BOUNCY` and illuminates a Liquid Glass thumb.
+   - Hitting 0% makes the left muted-speaker SVG do a tiny playful shake; hitting
+     100% makes the right speaker-wave SVG pulse outward with animated sound arcs!
+4. WATER-DROP SCRUBBER (TIMELINE):
+   - Dragging expands the track vertically (`6px -> 14px`), blooms a luminous
+     water-drop glass thumb, and slightly scales up the active timestamp (`tabular-nums`).
+5. FAVORITE (STAR / HEART) BURST:
+   - Tapping triggers a spring pop + 6 tiny SVG spark particles radiating outward.
+6. BLUETOOTH / AIRPLAY AUDIO OUTPUT WAVES:
+   - Active Bluetooth/AirPlay icon pulses with concentric translucent glass
+     acoustic rings; switching devices triggers a spring checkmark + Dynamic
+     Island connection pill at the top of the screen.
+7. LIST & PAGE TRANSITIONS:
+   - Staggered spring entrance for song rows, playlist cards, and search results.
+   - Tactile press-down (`whileTap={{ scale: 0.96 }}`) on every card and button.
+   - Optional subtle haptic feedback (`navigator.vibrate?.(8)`) on key mobile taps.
+
+================================================================================
+[SECTION 3: SQUIRCLE MINI-PLAYER & FLOATING GLASS TAB BAR]
+--------------------------------------------------------------------------------
+1. SQUIRCLE MINI-PLAYER (EXACT SHAPE REQUIREMENT):
+   - Shape: **Sleek Rounded Rectangle (Squircle)** — `border-radius: 18px` (NOT a
+     round cylindrical pill!).
+   - Docked cleanly above the bottom Tab Bar with `10px` side margins and a soft
+     ambient glow tinted by the active song's cover art.
+   - Contents: Rounded `44px` album art thumbnail, Track Title + Artist (smooth
+     marquee if long), animated Play/Pause morph button, and Next Track button.
+   - Gestures:
+     * **Horizontal Swipe** on the Mini-Player skips Next/Previous track with
+       elastic spring snap-back.
+     * **Tap or Swipe Up** triggers a seamless **Shared-Element Spring Morph**
+       (`layoutId`) transforming the squircle Mini-Player directly into the
+       Full-Screen Now Playing view.
+2. FLOATING LIQUID GLASS TAB BAR (MOBILE) & FLOATING SIDEBAR (DESKTOP):
+   - Mobile Bottom Tab Bar: Floating Liquid Glass bar with 5 crisp SVG tabs:
+     **کتابخانه (Library)**, **پلی‌لیست‌ها (Playlists)**, **مرور/وارپ (Wrapped)**,
+     **جستجو (Search)**, and **تنظیمات (Settings)**.
+   - Active tab features a morphing Liquid Glass highlight (`layoutId="activeTab"`)
+     that glides smoothly with `SPRING_BOUNCY`.
+   - Desktop (`>= 1024px`): macOS Tahoe floating Liquid Glass Sidebar on the
+     right (in RTL) or left (in LTR), with the Squircle Now-Playing Capsule
+     floating cleanly at the bottom center.
+
+================================================================================
+[SECTION 4: FULL-SCREEN "NOW PLAYING" & TIME-SYNCED LYRICS (EXACT APPLE MUSIC)]
+--------------------------------------------------------------------------------
+1. NOW PLAYING STAGE:
+   - **Dynamic Live Mesh Background:** Extract 4 vibrant colors from the active
+     album art via offscreen `<canvas>` and animate 4 softly orbiting blurred
+     color orbs at 0.05x speed (crossfading smoothly over `800ms` on track change).
+   - **Top Drag Pill:** Pull-to-dismiss gesture with real-time scale & radius
+     interpolation back down into the Squircle Mini-Player.
+   - **Album Artwork Physics:**
+     * Playing: `scale: 1.0`, `SPRING_BOUNCY`, rich colored drop-shadow.
+     * Paused: `scale: 0.84`, `SPRING_FLUID`, tight subtle shadow.
+     * Subtle 3D spatial tilt on pointer move with gliding glass reflection.
+   - **Metadata Row:** Bold Track Title + Artist (`dir="auto"`), Star/Favorite
+     glass button, and `...` More glass orb (opens Liquid Glass Context Menu).
+   - **Water-Drop Scrubber + Lossless/Bitrate Badge** (e.g., `LOSSLESS • R2`).
+   - **Transport Controls:** Previous, Play/Pause Morph, Next.
+   - **Volume Bar** with reactive left/right speaker SVGs.
+   - **Bottom 3-Icon Action Row:**
+     * Left: **Lyrics (`quote.bubble` SVG)**
+     * Center: **Bluetooth / AirPlay Output** (animated acoustic waves; opens
+       Liquid Glass Audio Output Sheet using `enumerateDevices()` / `setSinkId()`
+       with live 3-bar equalizer next to the active device).
+     * Right: **Up Next / Queue (`list.bullet` SVG)**
+
+2. TIME-SYNCED LYRICS VIEW (MATCHING REFERENCE PHOTO EXACTLY):
+   - Smoothly shrinks album art into a compact top header bar: `[Album Art]
+     [Title / Artist] [Star Orb] [More Orb]`.
+   - Large, bold typography (`24px–28px`, weight 700, `dir="auto"`).
+   - **Progressive Depth-of-Field Blur (CRITICAL):**
+     * Active line: `opacity: 1`, `filter: blur(0px)`, `scale: 1.0`, crisp white
+       with subtle text-shadow glow.
+     * Adjacent lines (±1): `opacity: 0.45`, `filter: blur(1.2px)`.
+     * Distant lines (±2+): `opacity: 0.22`, `filter: blur(3px)`.
+     * Hovering or manually scrolling gently clears the blur for readability.
+   - **Tap-to-Seek:** Tapping any line seeks audio immediately with a spring pop.
+   - **Auto-Scroll + Manual Override:** Centers active line smoothly; manual
+     scroll pauses auto-scroll for 4s and shows a floating «بازگشت به هماهنگی» pill.
+   - **BONUS FEATURE — Long-Press Lyric Share Card:** Long-pressing any lyric line
+     lets the user select 1–4 lines and generates a gorgeous downloadable PNG
+     "Apple Music Lyric Card" (using `<canvas>`) with the mesh background, cover
+     art, and typography!
+
+================================================================================
+[SECTION 5: 100% REBUILD OF ALL SECONDARY PAGES (ZERO LAZINESS)]
+--------------------------------------------------------------------------------
+Every single one of these pages MUST be completely rebuilt in Apple Music Pure
+Liquid style with full animations and zero emojis:
+
+1. LIBRARY («کتابخانه»):
+   - Proper RTL header: Large bold «کتابخانه» on the RIGHT, crimson «ویرایش»
+     (Edit) button on the LEFT (with full animated Edit Mode!).
+   - **Quick-Access Liquid Glass Grid:** 2-column rounded glass cards for
+     پلی‌لیست‌ها (Playlists), آهنگ‌ها (Songs), هنرمندان (Artists), علاقه‌مندی‌ها
+     (Favorites), each with crisp crimson SVG icons and tactile press animations.
+   - **Recently Added / Recent Plays:** Horizontal carousel + vertical list with
+     live animated 3-bar equalizer overlay on the currently playing track thumbnail.
+
+2. PLAYLISTS («پلی‌لیست‌ها»):
+   - Pinned Playlists showcase at the top + custom "Create New Playlist" glass
+     modal (with cover art picker & spring animation).
+   - **Playlist Detail Hero View:** Centered artwork with ambient color bleed,
+     parallax scroll header that morphs the title into the top glass bar,
+     high-contrast Liquid Glass «پخش» (Play) and «تصادفی» (Shuffle) pill buttons,
+     and long-press / `...` Liquid Glass Context Menu on every song row.
+
+3. WRAPPED / WARP («مرور و آمار» — COMPLETE ARCHITECTURAL REBUILD):
+   - Completely tear down and rebuild the old Warp/Wrapped page into a jaw-dropping
+     **Apple Music Replay x Liquid Glass Bento + Interactive Story** experience:
+   - **Interactive Story Mode Banner:** Tapping «شروع مرور تعاملی» launches a
+     full-screen Instagram/Apple-style animated story reel with top progress bars,
+     dynamic mesh backgrounds, and spring-animated reveals of Top Song, Top Artist,
+     Total Listening Minutes, and Listening Personality.
+   - **Liquid Glass Bento Grid Dashboard:**
+     * Animated number counters (counting smoothly from 0 to actual Cloudflare
+       listening stats on scroll into view).
+     * **Top Tracks & Top Artists** glass cards with subtle 3D hover tilt and
+       instant play preview buttons.
+     * **Listening Rhythm Chart:** Sleek custom SVG area/bar chart showing peak
+       listening hours/days with animated glass tooltips.
+     * **Shareable Liquid Glass Poster:** One-tap button to export a high-res
+       summary card PNG of the user's stats.
+
+4. SEARCH («جستجو»):
+   - Morphing Liquid Glass search bar with instant focus animation, clear (`X`)
+     spring button, and category filter pills (همه، آهنگ‌ها، هنرمندان، پلی‌لیست‌ها)
+     with sliding `layoutId` active background.
+   - **Browse Categories Grid:** Vibrant glass-overlay genre/mood cards with
+     custom SVG icons (zero emojis).
+   - **Recent Searches** with swipe-to-delete animation and instant debounced
+     filtering across all Cloudflare tracks/playlists.
+
+5. SETTINGS («تنظیمات»):
+   - Authentic iOS 26 **Inset Grouped Liquid Glass** list sections with spring
+     iOS toggle switches (thumb stretches slightly while sliding!):
+     * **Audio & Playback:** Lossless/Quality selector, **AutoMix DJ Crossfade**
+       toggle + duration slider (0s–8s using Web Audio `GainNode`), **10-Band
+       Interactive Liquid Glass Equalizer** (real `BiquadFilterNode` with Bass
+       Boost, Vocal, Late Night, Flat presets).
+     * **Sleep Timer:** Interactive wheel/pill selector (15m, 30m, 45m, End of
+       Track) with gentle volume fade-out and live Dynamic Island countdown pill.
+     * **Appearance & Optics:** Liquid Glass intensity (Standard / High Refraction
+       / Reduced Transparency), Dynamic Ambient Glow toggle, Language/RTL toggle.
+     * **Cloudflare & Storage:** Live Cloudflare R2/Worker connection status pill
+       (animated green pulse dot), audio cache info, and clear cache button.
+
+================================================================================
+[SECTION 6: BOSS-LEVEL SYSTEM POLISH (EXTRA FEATURES)]
+--------------------------------------------------------------------------------
+1. DYNAMIC ISLAND LIVE ACTIVITY HUD (TOP CENTER):
+   - A floating black/Liquid Glass pill at the top center that smoothly expands
+     with `SPRING_BOUNCY` for: Bluetooth device connected, Added to Queue,
+     AutoMix active, Sleep Timer countdown, and Cloudflare buffering shimmer.
+2. FULL LOCK SCREEN & HARDWARE CONTROLS (`MediaSession API`):
+   - Sync title, artist, album, high-res Cloudflare artwork, playback state, and
+     position state so lock screen and Bluetooth headphone buttons work natively.
+3. DESKTOP KEYBOARD SHORTCUTS:
+   - `Space` (Play/Pause), `ArrowLeft/Right` (Seek ±5s, `Shift` for Next/Prev),
+     `ArrowUp/Down` (Volume + glass HUD), `L` (Lyrics), `Q` (Queue), `Cmd/Ctrl+K`
+     (Search).
+
+================================================================================
+[SECTION 7: DISCIPLINED EXECUTION ROADMAP]
+--------------------------------------------------------------------------------
+Execute in strict order without skipping any file or leaving `// TODO` stubs:
+- PHASE 1: Audit existing codebase & lock all Cloudflare APIs/R2 streams into
+  `src/services/`. Report every existing page found so zero features are lost.
+- PHASE 2: Build `LiquidGlass` (3-layer CSS + Chromium SVG SDF), `motion.ts`
+  spring presets, `Vazirmatn` + SF Pro RTL typography, and custom SF-style SVG
+  icon library (ZERO emojis).
+- PHASE 3: Upgrade Web Audio Engine (AnalyserNode equalizer bars, 10-band EQ,
+  AutoMix crossfade, Sleep Timer, MediaSession API, Bluetooth `setSinkId`).
+- PHASE 4: Build App Shell (Floating Glass Tab Bar / Sidebar, Squircle
+  Mini-Player with swipe-to-skip & shared-element morph, Dynamic Island HUD).
+- PHASE 5: Build Full-Screen Now Playing, Live Mesh Background, Water-Drop
+  Scrubber, Reactive Volume, Bluetooth Sheet, and Depth-of-Field Synced Lyrics
+  (+ Lyric Share Card generator).
+- PHASE 6: Completely rebuild Library (with animated Edit Mode), Playlists,
+  Wrapped/Warp (Bento + Interactive Story), Search, Queue, and Settings.
+- PHASE 7: Final QA — Verify 100% RTL alignment, zero emojis, zero broken
+  Cloudflare streams, and silky 60fps animations across every single interaction.
+
+BEGIN PHASE 1 NOW.
+================================================================================

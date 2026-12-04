@@ -1,0 +1,301 @@
+================================================================================
+PRECISION TARGETED UPDATE PROMPT — AURA MUSIC (iOS 26 LIQUID GLASS POLISH)
+SCOPE: SETTINGS + PLAYLIST DETAIL + 3-DOT ACTION SHEET + MINI-PLAYER + MOTION
+ATTACHED VISUAL REFERENCES: 4 HIGH-RES SCREENS (STRICTLY MAPPED BELOW)
+================================================================================
+
+[SECTION 0: STRICT SCOPE LOCK — DO NOT TOUCH ANYTHING ELSE!]
+--------------------------------------------------------------------------------
+CRITICAL INSTRUCTION:
+This is a **SURGICAL, TARGETED UI & MOTION UPGRADE**.
+DO NOT redesign, delete, rewrite, or break any other pages or backend logic
+that are NOT explicitly listed below!
+- KEEP intact: All Cloudflare Workers / R2 / D1 / KV streams, audio engine
+  hooks, Home, Search, Library, Wrapped, Now Playing, and Lyrics pages.
+- ONLY rebuild and upgrade these 5 exact areas using the 4 attached reference
+  images and the precision iOS 26 Liquid Glass animation engine defined below:
+  1. **Playlist Detail Page** (Reference: Image 1)
+  2. **Settings Page — Top & Bottom + Music Memory Notification** (References: Image 2 & Image 3)
+  3. **All Three-Dot (`...`) Context Menus / Action Sheets** (Reference: Image 4)
+  4. **Floating Squircle Mini-Player** (Squircle shape + Dynamic Cover-Art Rim Glow from Image 2 + Previous/Play-Pause/Next buttons)
+  5. **App-Wide Precision Micro-Animation Engine** (Silky, exact, interruptible Apple iOS 26 Liquid Glass physics on EVERY interactive element in these views)
+
+[STRICT BOTTOM NAVIGATION BAR RULE — NON-NEGOTIABLE]
+- **COMPLETELY IGNORE the 4-tab bottom bar shown in Image 2 and Image 3!**
+- The global Bottom Navigation Bar across the ENTIRE app MUST remain strictly
+  locked to **Image 1's 6-tab structure**:
+  `Home` | `Search` | `Library` | `Playlists` | `Wrapped` | `Settings`
+- Do NOT remove, hide, rename, or merge any of these 6 tabs!
+
+[STRICT ZERO-EMOJI RULE]
+- ZERO Unicode emojis anywhere in Settings, Playlists, Action Sheets, Badges,
+  or Notifications. Every icon MUST be a razor-sharp Apple SF Symbols-style SVG
+  (`strokeLinecap="round"`, `strokeLinejoin="round"`).
+
+[STRICT NO-CLOUDFLARE-SETTINGS RULE]
+- Do NOT add any "Cloudflare" or "WARP" toggle inside the Settings page.
+  Settings must ONLY contain the clean sections shown in Image 2 and Image 3.
+
+================================================================================
+[SECTION 1: PRECISION iOS 26 LIQUID GLASS MOTION ENGINE (WHY ANIMATIONS FELT STIFF)]
+--------------------------------------------------------------------------------
+Standard CSS transitions (`ease`, `ease-in-out`) look robotic and imprecise.
+Replace ALL stiff transitions on interactive controls with **interruptible,
+Apple-calibrated Liquid Glass Spring & Touch-Flex Physics** using `motion`
+(Framer Motion v11/v12) and GPU-only properties (`transform`, `opacity`,
+`filter`, `clip-path`):
+
+### 1. CALIBRATED APPLE SPRING CONSTANTS (`src/lib/iosMotion.ts`)
+- `IOS_TAP_SPRING`:     `{ type: "spring", stiffness: 580, damping: 32, mass: 0.65 }`
+  (Instant tactile response with micro-elastic settle — zero sluggishness)
+- `IOS_SHEET_SPRING`:   `{ type: "spring", stiffness: 360, damping: 34, mass: 0.9 }`
+  (Silky Apple Action Sheet & Modal rise with zero ugly overshoot)
+- `IOS_PILL_SPRING`:    `{ type: "spring", stiffness: 460, damping: 30, mass: 0.8 }`
+  (Sliding glass pills: Language toggle, Tab active highlight, Toggle switch)
+- `IOS_GLOW_EASE`:      `[0.22, 1, 0.36, 1]` (Apple exponential deceleration curve
+  for ambient color crossfades and backdrop blur ramps)
+
+### 2. SIGNATURE iOS 26 "TOUCH-FLEX & ILLUMINATION" (EVERY BUTTON & ROW)
+When the user presses or taps ANY button, row, icon, or option, it must NOT
+merely dim or shift flatly. Implement the real iOS 26 Liquid Glass touch reflex:
+- **Optical Illumination & Subtle Boldening on Press/Active:**
+  * On pointer down (`whileTap`):
+    - Container softly flexes (`scale: 0.965` for large cards/buttons, `0.90` for
+      small circular glass orbs) while a radial **touch-point specular glow**
+      (`radial-gradient` anchored at exact pointer `clientX/clientY`) blooms
+      inside the glass surface (`opacity: 0 -> 0.32`).
+    - Rim catch-light brightens (`inset 0 1px 0 rgba(255,255,255,0.68)`).
+    - **Label & Icon Boldening:** The active/tapped icon stroke and text subtly
+      increase in crispness and optical prominence (`scale: 1.04`, subtle white
+      luminance lift `filter: drop-shadow(0 0 8px rgba(255,255,255,0.45))`, and
+      font-weight / stroke-width transition from regular `1.7` to crisp `2.2`
+      when selected).
+  * On release: Elastic spring rebound (`IOS_TAP_SPRING`) back to crisp rest
+    state. Add subtle haptic feedback (`navigator.vibrate?.(6)`) on mobile.
+
+### 3. ACCELERATION-DRIVEN LIQUID PILL DEFORMATION (STRETCH & SQUASH)
+For moving Liquid Glass indicators (the `English / فارسی` segmented pill, the
+iOS `Gapless Playback` switch thumb, and the `Crossfade` water-drop thumb):
+- **Launch / Drag:** As the glass pill/thumb begins moving, gently elongate it
+  along the travel axis (`scaleX: 1.14, scaleY: 0.92`) like real surface-tension
+  liquid glass!
+- **Settle / Brake:** Upon reaching its destination, spring smoothly back to
+  `scaleX: 1, scaleY: 1` with `IOS_PILL_SPRING`.
+
+### 4. iOS PULL-DOWN GLASS REFRACTION ARC (NOTIFICATION LENS EFFECT)
+For the **Music Memory Flashback Notification** dropping from the top of the
+screen (exact iPhone Notification Center pull-down physics):
+- Render an SVG `feDisplacementMap` optical bezel filter (`color-interpolation-filters="sRGB"`)
+  along the notification card's curved perimeter (using an offscreen canvas SDF
+  rounded-rect map on mount/resize; graceful frosted-glass specular fallback on
+  Safari/Firefox).
+- As the notification slides smoothly down (`y: -120 -> 0`, `scale: 0.92 -> 1`,
+  `backdrop-filter: blur(0px) -> blur(24px)`), the curved bottom glass edge
+  visibly creates a luminous **glass refraction arc** gliding across the UI text
+  and numbers underneath before settling with a damped spring!
+- Allow the user to **swipe up** on the notification to dismiss it elastically
+  (tracking finger velocity with `useMotionValue` + `drag="y"`).
+
+================================================================================
+[SECTION 2: COMPONENT-BY-COMPONENT REBUILD SPECIFICATIONS]
+--------------------------------------------------------------------------------
+
+### AREA 1: FLOATING SQUIRCLE MINI-PLAYER (UPGRADED WITH COVER GLOW + PREVIOUS BUTTON)
+Design & Behavior:
+1. **EXACT SHAPE — SQUIRCLE (NOT CYLINDRICAL):**
+   - Rounded rectangle with subtly curved corners (`border-radius: 16px` to `18px`),
+     floating cleanly just above the 6-tab Bottom Navigation Bar with `10px`
+     horizontal margins.
+2. **DYNAMIC COVER-ART PRISMATIC RIM GLOW (INSPIRED BY IMAGE 2):**
+   - Extract the 2–3 most vibrant dominant colors from the **currently playing
+     track's album art** (offscreen `<canvas>` quantizer with CORS fallback).
+   - Apply those live colors as a soft, luminous **Liquid Glass ambient border
+     glow & iridescent edge sheen** wrapping around the squircle mini-player
+     (matching the gorgeous luminous glass perimeter shown around the mini-player
+     in Image 2, but dynamically updating whenever the song changes with a smooth
+     `700ms` color crossfade!).
+3. **REQUIRED CONTROLS INSIDE MINI-PLAYER (4 ELEMENTS):**
+   - Left: Crisp rounded album art (`42px x 42px`, `border-radius: 10px`) with
+     subtle colored shadow + Track Title & Artist (auto-marquee if overflowing).
+   - Right — **THREE Transport Buttons** (ALL with Apple Touch-Flex animations):
+     * **Previous Track (`برگشت` — `backward.fill` SVG):** Tapping triggers a
+       crisp leftward spring kick (`x: -3 -> 0`) + glass flash.
+     * **Play / Pause (Morphing SVG):** Smooth path morph between Play triangle
+       and Pause bars + elastic squish-bounce (`0.84 -> 1.08 -> 1.0`).
+     * **Next Track (`بعدی` — `forward.fill` SVG):** Tapping triggers a crisp
+       rightward spring kick (`x: 3 -> 0`) + glass flash.
+4. **GESTURES:**
+   - Horizontal swipe on the mini-player skips Next/Previous with elastic spring
+     snap-back; tapping the body expands smoothly into Now Playing.
+
+---
+
+### AREA 2: PLAYLIST DETAIL PAGE (EXACTLY MATCHING IMAGE 1)
+Visual Layout & Dynamic Color Engine:
+1. **DYNAMIC COVER-ART TOP GRADIENT:**
+   - Extract the dominant warm/vibrant palette from the **Playlist's Cover Art**
+     and render a lush, full-bleed top ambient gradient that melts seamlessly
+     downward into pure OLED black (`#000000`) behind the song list.
+   - Whenever the playlist cover changes (or user uploads a new custom cover),
+     the entire top gradient crossfades smoothly over `750ms` (`IOS_GLOW_EASE`).
+2. **FLOATING TOP BAR & PARALLAX SCROLL:**
+   - Top-left: Circular Liquid Glass Back button (`<`).
+   - Top-right: Circular Liquid Glass More (`...`) button.
+   - As the user scrolls down, the centered playlist artwork smoothly scales down
+     with parallax depth (`useScroll` + `useTransform`) and the playlist title
+     fades cleanly into a sticky frosted glass top header.
+3. **CUSTOM COVER UPLOAD (INTERACTIVE):**
+   - Tapping the playlist artwork directly OR choosing **"Upload Custom Cover"**
+     from the top-right `...` Liquid Glass Action Sheet opens a file picker
+     (`accept="image/*"`), updates the playlist cover (persisting via existing
+     storage/Cloudflare hook or local override), runs a crisp crossfade zoom
+     animation on the cover, and **immediately re-extracts and animates the page
+     top gradient to match the newly uploaded cover!**
+4. **HERO CONTROLS & TRACK LIST:**
+   - Centered rounded square cover art (`210px x 210px`, `border-radius: 22px`)
+     framed with a subtle luminous Liquid Glass border (`1.5px solid rgba(255,255,255,0.22)`)
+     and colored ambient drop shadow.
+   - Bold Playlist Title + subtle metadata line (`42 Songs • Updated Today`).
+   - Two equal-width Liquid Glass Pill-Rect Buttons side-by-side:
+     **`Play`** and **`Shuffle`** — both with Touch-Flex illumination, slight
+     press boldening, and smooth specular rim highlight.
+   - Clean Track Rows: Rounded `46px` artwork, bold Track Title, subtle Artist
+     subtitle, and right-aligned **`...` button** (which pops open the new
+     Liquid Glass Action Sheet!). Currently playing row shows an animated 3-bar
+     equalizer overlay on its thumbnail. Every row has staggered spring entrance
+     and silky press illumination.
+
+---
+
+### AREA 3: THREE-DOT (`...`) ACTION SHEET / CONTEXT MENU (EXACTLY MATCHING IMAGE 4)
+Apply this unified Liquid Glass Action Sheet to **EVERY `...` button** in the
+app (Playlist header, Playlist song rows, Now Playing screen, Library/Search):
+1. **BACKGROUND BLUR & SHEET ENTRANCE:**
+   - Opening the menu smoothly ramps a full-screen blurred/dimmed backdrop
+     (`backdrop-filter: blur(22px) brightness(0.55)`) while the floating Liquid
+     Glass card rises with `IOS_SHEET_SPRING` (`y: 40 -> 0`, `scale: 0.94 -> 1`,
+     `opacity: 0 -> 1`).
+   - Top drag handle pill (`38px x 4px`) supports **real-time pull-down to
+     dismiss** with rubber-band resistance if pulled upward.
+2. **EXACT STRUCTURE (MATCHING IMAGE 4):**
+   - Outer surface: Thick translucent Liquid Glass (`border-radius: 30px`) with
+     bright top/edge specular rim (`inset 0 1px 0 rgba(255,255,255,0.65)`).
+   - **Header Row:** Rounded track/playlist thumbnail (`48px`), bold Title,
+     muted Artist/Subtitle, and a circular Liquid Glass **Favorite Star Button**
+     on the right (tapping triggers spring star pop + radial micro-sparks).
+   - Subtle hairline glass divider (`rgba(255,255,255,0.10)`).
+   - **Action Rows (Staggered `0.025s` entrance, crisp SVG icons, ZERO emojis):**
+     1. `Play Next` (Play triangle SVG)
+     2. `Add to Queue` (Queue list-plus SVG)
+     3. `Add to Playlist` (Playlist-plus SVG)
+     4. `Upload Custom Cover` (Image-upload SVG — active for playlists/tracks)
+     5. `Share Lyrics Card` (Speech-bubble-share SVG)
+     6. `Audio Details • Lossless` (Waveform SVG)
+     - Hairline divider
+     7. `Remove from Library` (Trash SVG — vibrant iOS crimson `#FF453A`)
+3. **ROW INTERACTION ANIMATION:**
+   - Pressing any option row illuminates it with a sweeping Liquid Glass pill
+     highlight, slightly boldens/scales the icon & label (`scale: 1.02`), fires
+     a subtle haptic tick, triggers the action, and gracefully morphs-out the
+     sheet.
+
+---
+
+### AREA 4: SETTINGS PAGE & MUSIC MEMORY NOTIFICATION (EXACTLY MATCHING IMAGES 2 & 3)
+Rebuild the entire Settings screen cleanly with **NO Cloudflare/WARP section**
+and **NO flat green neon buttons**, preserving 100% of existing Settings logic:
+
+1. **MUSIC MEMORY FLASHBACK — FLOATING iOS LIQUID GLASS NOTIFICATION:**
+   - Instead of a static dark box buried in Settings, display **Music Memory
+     Flashback** as a gorgeous **floating Liquid Glass Notification Banner**
+     (top of screen, matching Image 2) that triggers smoothly when the user
+     reaches a listening milestone or enters Settings (plus a subtle replay/test
+     trigger so it never feels lost).
+   - Includes the crisp white **Heart-Pulse SVG** inside a rounded obsidian glass
+     badge, bold title (`Music Memory Flashback`), dynamic text (`You spent 21
+     minutes (9 plays) listening to "Baby"`), luminous prismatic Liquid Glass
+     rim, and the **Pull-Down Glass Refraction Arc** animation described in
+     Section 1.4! Swiping up dismisses it cleanly; tapping it jumps directly to
+     playing that memory track!
+
+2. **SETTINGS HEADER (IMAGE 2):**
+   - Bold `Settings` title on the left (or right in RTL).
+   - Two circular Liquid Glass orbs on the opposite side:
+     * **Trophy Orb** (opens the existing Achievements modal — upgrade its modal
+       backdrop & card into matching Liquid Glass with animated progress bars!).
+     * **Question Mark (`?`) Orb** (opens Help/Info glass sheet).
+   - Both orbs animate with Touch-Flex illumination + micro-rotation/pop on tap.
+
+3. **PROFILE & STATS LIQUID GLASS CARD (`Aura Listener` — IMAGE 2):**
+   - Rounded Liquid Glass panel (`border-radius: 24px`) showing `Aura Listener`,
+     `20 days with Aura`, and the 4 crisp tabular-numeral metrics (`Songs`,
+     `Liked`, `Streams`, `Hours`) with **smooth count-up number animation** when
+     Settings enters view.
+
+4. **PLAYBACK & AUDIO QUALITY CARD (IMAGE 2):**
+   - Two side-by-side interactive Liquid Glass tiles:
+     * **`Equalizer`** (sliders SVG + current preset e.g. `Flat`)
+     * **`Hearing Profile`** (ear-wave SVG + `Personal EQ`)
+     Both illuminate and slightly bolden on press, opening their respective sheets.
+   - **`Crossfade Duration` Water-Drop Slider:**
+     * Smooth glass track with a **Liquid Glass Water-Drop Thumb** (exact Image
+       2 aesthetic) that expands vertically (`scale: 1.28`) and refracts the
+       track beneath it while dragging, snapping smoothly to each second mark.
+   - **`Gapless Playback` iOS 26 Glass Switch:**
+     * Translucent glowing mint-glass track when ON, with a luminous glass thumb
+       that physically **stretches (`scaleX: 1.18`) while sliding** and springs
+       into place (`IOS_PILL_SPRING`).
+
+5. **STORAGE & BACKUP CARD (IMAGE 3):**
+   - Clean folder SVG + `Storage & Backup` header.
+   - Two equal-width Liquid Glass action buttons side-by-side (NO flat green!):
+     **`Export JSON`** (upload-box SVG) & **`Import JSON`** (download-box SVG),
+     with Touch-Flex glow + animated checkmark feedback on completion.
+   - Clean iOS Inset Grouped rows separated by hairline glass dividers:
+     * `Rescan Library` (`1011 tracks` subtitle + animated spinning icon when scanning + chevron)
+     * `Find Duplicates` (chevron)
+     * `Clear Hidden Cache` (with frosted glass size pill e.g. `455.1 MB` + chevron)
+     * `Clear Playback History & Wrapped Stats` (iOS crimson `#FF453A` destructive action with Liquid Glass confirmation dialog).
+
+6. **LANGUAGES & SUPPORT CARD + FOOTER (IMAGE 3):**
+   - Globe SVG + `Languages & Support` header.
+   - **Sliding Liquid Glass Segmented Control (`English` | `فارسی`):**
+     * Uses Framer Motion `layoutId="langGlassPill"` so tapping between English
+       and فارسی slides an illuminated, softly stretching Liquid Glass capsule
+       smoothly across the track with `IOS_PILL_SPRING`, while the selected label
+       boldens and illuminates!
+   - `Feedback & Bug Report` row with envelope SVG + chevron.
+   - Minimal centered footer: `Aura Music • v2.0`.
+
+7. **6-TAB BOTTOM NAVIGATION BAR (STRICTLY LOCKED TO IMAGE 1):**
+   - Remains visible and consistent at the bottom of Settings and Playlists with
+     all 6 tabs: `Home`, `Search`, `Library`, `Playlists`, `Wrapped`, `Settings`.
+   - Tapping any tab triggers a crisp spring icon bounce (`scale: 0.85 -> 1.12 -> 1.0`),
+     subtle stroke boldening, and soft glowing highlight on the active tab.
+
+================================================================================
+[SECTION 3: EXECUTION DISCIPLINE & QUALITY CHECKLIST]
+--------------------------------------------------------------------------------
+Before writing code, verify every existing handler/state in Settings, Playlists,
+Context Menus, and Mini-Player so ZERO functionality is broken.
+Then implement cleanly and verify all 8 checkpoints:
+[ ] 1. NO other pages (Home, Search, Library, Wrapped, Now Playing, Lyrics) or
+       Cloudflare integrations were broken or altered unnecessarily.
+[ ] 2. Bottom Navigation Bar has ALL 6 tabs from Image 1 (`Home`, `Search`,
+       `Library`, `Playlists`, `Wrapped`, `Settings`) everywhere.
+[ ] 3. Mini-Player is a Squircle (`border-radius: 16-18px`), has dynamic
+       cover-art colored rim glow (like Image 2), and has Previous + Play/Pause
+       + Next buttons.
+[ ] 4. Playlist Detail has dynamic cover-art top gradient + working Upload
+       Custom Cover option that smoothly animates the new gradient.
+[ ] 5. EVERY `...` button opens the unified Liquid Glass Action Sheet (Image 4)
+       with blur backdrop, staggered rows, and elastic pull-to-dismiss.
+[ ] 6. Settings matches Images 2 & 3 exactly (no Cloudflare section, no neon
+       green buttons, sliding glass language pill, water-drop crossfade slider,
+       and floating pull-down Music Memory Flashback notification).
+[ ] 7. ZERO emojis anywhere in updated components — 100% SF-style SVGs.
+[ ] 8. EVERY single button, row, toggle, slider, and tab runs silky 60fps
+       iOS 26 Touch-Flex & Spring animations (no stiff CSS transitions).
+
+START IMPLEMENTATION NOW.
+================================================================================

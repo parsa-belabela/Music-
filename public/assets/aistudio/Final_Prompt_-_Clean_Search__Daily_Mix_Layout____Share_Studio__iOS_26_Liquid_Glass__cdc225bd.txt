@@ -1,0 +1,199 @@
+================================================================================
+PRECISION TARGETED OVERHAUL PROMPT — "SEARCH" & "SHARE STUDIO" (FINAL V2)
+DESIGN LANGUAGE: APPLE MUSIC iOS 26 "PURE LIQUID GLASS"
+ATTACHED VISUAL REFERENCES: 3 APPROVED SCREENS (IMAGE A, IMAGE B, IMAGE C)
+================================================================================
+
+[SECTION 0: STRICT SCOPE LOCK & NON-NEGOTIABLE RULES]
+--------------------------------------------------------------------------------
+CRITICAL INSTRUCTION:
+This is a **SURGICAL OVERHAUL** of ONLY two areas:
+1. **The `Search` Tab** (Clean Search Bar + Daily Mix + Popular Artists + Quick Picks + Popular Albums — ZERO Genre Grid!)
+2. **The `Share Studio` Modal** (Music Card WITHOUT waveform bar + Lyrics Card)
+
+DO NOT modify, break, or delete any other pages (Home, Library, Playlists,
+Wrapped, Settings, Now Playing, Lyrics) or any existing Cloudflare / API hooks.
+
+NON-NEGOTIABLE CONSTRAINTS:
+1. **DELETE THE "BROWSE ALL" GENRE GRID COMPLETELY:**
+   - Completely REMOVE the "Browse all" / genre category grid (Hip-Hop & Rap,
+     Chill & Romance, Dance & Electronic, Instrumental & Lo-Fi, Classics &
+     Legends, Rock & Alternative, Persian Pop, Global Hits). Do NOT render it!
+2. **NO MICROPHONE ICON IN SEARCH BAR:**
+   - The Search input bar (`What do you want to listen to?`) MUST NOT have a
+     microphone icon on the right. Only show the left magnifying-glass SVG (and
+     a spring-animated Clear `X` button ONLY while the user is typing).
+3. **NO WAVEFORM BAR INSIDE THE SHARE MUSIC CARD:**
+   - Look closely at Reference Image B (Share Studio Music Card): **REMOVE the
+     horizontal audio waveform graphic** beneath the artist name inside the
+     central glass card! Inside the floating Liquid Glass plaque, keep ONLY the
+     crisp album artwork, Track Title, and Artist Name for maximum minimalism.
+4. **KEEP FULL-WIDTH SQUIRCLE MINI-PLAYER & 6-TAB BOTTOM BAR:**
+   - Note: Ignore the small half-width mini-player artifact in the corner of
+     Reference Image A. The global **Squircle Mini-Player** MUST remain
+     **FULL-WIDTH** (`border-radius: 16px–18px`, `10px` side margins, dynamic
+     cover-art rim glow, and all 3 controls: Previous / Play-Pause / Next),
+     docked cleanly above the exact **6-tab Bottom Navigation Bar**
+     (`Home | Search | Library | Playlists | Wrapped | Settings`).
+5. **100% API PRESERVATION:**
+   - Keep ALL real backend/API connections intact for Search queries,
+     `+ Request (3/3)`, Refresh, `Your Daily Mix`, `Popular Artists`,
+     `Quick Picks`, `Popular Albums`, and Share/PNG Export.
+6. **ZERO EMOJIS:** 100% Apple SF Symbols-style crisp SVG icons only.
+7. **NO SPOTIFY LOOK:** Zero white search boxes, zero neon-green buttons/pills.
+
+================================================================================
+[SECTION 1: "SEARCH" PAGE — CLEAN EDITORIAL LIQUID GLASS (REF: IMAGE A)]
+--------------------------------------------------------------------------------
+Build the Search tab with a clean, ultra-fast vertical flow (NO Browse/Genre
+cards anywhere):
+
+### 1. HEADER & ACTION CONTROLS (TOP)
+- Left: Bold `Search` title + subtle metadata line (`3,604 songs • 1,185 artists`
+  in `tabular-nums`, pulling live counts from the existing API).
+- Right:
+  * **`+ Request (3/3)` Liquid Glass Pill:** Translucent frosted glass pill
+    with crisp plus SVG and luminous specular rim (NO green background).
+  * **Refresh Glass Orb:** Circular Liquid Glass button; tapping triggers a
+    smooth `360deg` spring spin while refreshing data.
+
+### 2. SMOKED LIQUID GLASS SEARCH BAR (STRICTLY NO MICROPHONE!)
+- Sleek translucent dark Liquid Glass capsule (`border-radius: 18px`,
+  `backdrop-filter: blur(22px) saturate(180%)`, top specular highlight
+  `inset 0 1px 0 rgba(255,255,255,0.32)`).
+- Left: Crisp magnifying-glass SVG.
+- Placeholder: `What do you want to listen to?` in soft translucent white.
+- Right: **EMPTY by default (NO microphone icon!)**. When the user types text,
+  smoothly pop in a circular Liquid Glass Clear (`X`) button with
+  `IOS_TAP_SPRING`.
+- **Focus & Results Motion:** Focusing brightens the specular border and
+  subtly expands (`scale: 1.01`). Typing smoothly crossfades the discovery
+  sections into live API search results with staggered spring rows (`0.025s`
+  stagger) and Touch-Flex illumination.
+
+### 3. FEATURED MIX — "YOUR DAILY MIX" HERO GLASS CARD (EXACTLY LIKE IMAGE A)
+- Placed immediately below the Search Bar (and optional compact sliding glass
+  filter pills only when actively searching).
+- Large rounded **Liquid Glass Editorial Card** (`border-radius: 26px`):
+  * Lush blurred ambient mesh gradient sampled from the mix tracks' artwork.
+  * Top-left uppercase translucent label: `FEATURED MIX`.
+  * Bold title: `Your Daily Mix` + muted subtitle `Curated tracks from your
+    cloud library`.
+  * Top-right: Fanned mini-stack of rounded album covers from the mix.
+  * Bottom-right: Radiant circular **Liquid Glass Play Orb** (`48px x 48px`,
+    frosted glass with bright rim and Play triangle SVG — NO neon green).
+  * Pressing triggers Touch-Flex glow (`scale: 0.965`) and plays the mix.
+
+### 4. "POPULAR ARTISTS" — LUMINOUS GLASS RING CAROUSEL (EXACTLY LIKE IMAGE A)
+- Header: Bold `Popular Artists` on left + Liquid Glass `Show all` pill on right.
+- Smooth horizontal carousel wired to the existing Popular Artists API:
+  * Circular artist avatars (`98px`) wrapped in a luminous **Liquid Glass
+    specular ring** (`1.5px` rim + soft outer ambient halo).
+  * **Missing Photo Fallback:** Never show a flat black circle — render a
+    frosted obsidian Liquid Glass monogram badge with crisp initials if an
+    artist's photo fails to load.
+  * Bold Artist Name + muted `Artist` label below.
+  * Pressing gently flexes (`scale: 0.94`) and illuminates the glass ring.
+
+### 5. "QUICK PICKS" — COMPACT LIQUID GLASS TRACK CARDS (EXACTLY LIKE IMAGE A)
+- Header: Bold `Quick Picks` on left + Liquid Glass `Refresh` pill on right
+  (tapping spins/pulses smoothly and refreshes tracks from the existing API
+  with a staggered spring crossfade).
+- Vertical stack (or horizontal snap columns matching existing UX) of sleek
+  **Liquid Glass Track Pills** (`border-radius: 18px`, subtle top specular rim):
+  * Rounded `48px` cover art, bold Track Title, muted Artist Name, and a
+    circular **Liquid Glass Play Orb** on the right (morphs smoothly into a
+    live 3-bar equalizer when that track is playing).
+  * Every row has Touch-Flex illumination and slight press boldening.
+
+### 6. "POPULAR ALBUMS" — LIQUID GLASS ALBUM CAROUSEL
+- Keep the existing `Popular Albums` API section cleanly below `Quick Picks`
+  with rounded square glass-framed album cards (`border-radius: 18px`),
+  `Show all` glass pill, and soft colored drop shadows.
+
+================================================================================
+[SECTION 2: "SHARE STUDIO" — MUSIC CARD & LYRICS CARD (REFS: IMAGE B & C)]
+--------------------------------------------------------------------------------
+Completely replace the old grey/green Share to Story modal with this flagship
+iOS 26 Liquid Glass **Share Studio**:
+
+### 1. AMBIENT CANVAS & FLOATING HEADER
+- Full-screen blurred live mesh background extracted from the active song's
+  cover art (`blur(60px) saturate(165%)` + subtle film grain `opacity: 0.03`).
+- Top-left: Bold `Share Studio` + subtle subtitle (`Tap card to switch style`
+  in Music mode / `Lyrics Card • Tap lines to edit` in Lyrics mode).
+- Top-right:
+  * **`+ Lyrics` Liquid Glass Toggle Pill:** Crisp quote-bubble SVG + `Lyrics`.
+    When toggled ON, illuminates into luminous frosted white glass (like Image
+    C) with `IOS_PILL_SPRING` and smoothly morphs the preview card into Lyrics
+    mode.
+  * **Close (`X`) Circular Liquid Glass Orb.**
+
+### 2. MODE 1 — MUSIC CARD PREVIEW (REF: IMAGE B — STRICTLY NO WAVEFORM BAR!)
+- Centered floating **9:16 Story Preview Frame** (`border-radius: 32px`) with
+  delicate outer glass rim and subtle 3D tilt parallax on pointer drag.
+- Inside the 9:16 frame:
+  * Lush full-bleed blurred cover-art mesh gradient background.
+  * Centered **Thick Translucent Liquid Glass Plaque** (`border-radius: 26px`,
+    bright specular corner catch-lights, soft frosted depth) containing ONLY:
+    1. Large, razor-sharp rounded album artwork (`border-radius: 18px`) with
+       soft colored drop shadow.
+    2. Bold Track Title (`dir="auto"`).
+    3. Muted translucent Artist Name (`dir="auto"`).
+    *(STRICT: DO NOT render any audio waveform bar or progress bar inside this
+    plaque — keep it ultra-clean and balanced!)*
+  * Below the plaque at the bottom center of the 9:16 frame: Minimal frosted
+    pill badge `[mini-icon SVG] AURA MUSIC`.
+
+### 3. MODE 2 — LYRICS CARD PREVIEW (EXACTLY LIKE IMAGE C)
+- Toggling `+ Lyrics` ON smoothly morphs the central glass plaque into the
+  **Apple Music Lyrics Card**:
+  * Compact top header inside the glass plaque: `[40px Rounded Cover Art]` +
+    Track Title & Artist Name + subtle hairline divider.
+  * Centerpiece: Crisp, bold, high-contrast **Persian/English RTL-ready
+    lyrics** (`dir="auto"`, `Vazirmatn` + `SF Pro Display`, weight 700) — lets
+    the user tap to select/cycle 2–4 lyric lines cleanly.
+  * Minimal `AURA MUSIC` frosted pill badge below the glass plaque.
+
+### 4. BOTTOM THEME SELECTOR & ACTION ROW (ZERO NEON GREEN!)
+- **Horizontal Theme Selector Pills:**
+  * Music Mode themes: `Liquid Glass` (default), `Ambient Mesh`, `Midnight Vinyl`,
+    `Editorial`.
+  * Lyrics Mode themes: `Apple Lyrics` (default), `Liquid Glass`, `Ambient Mesh`,
+    `Vinyl Dark`.
+  * Uses Framer Motion `layoutId="shareThemePill"` for a silky sliding glass
+    outline & specular glow (`IOS_PILL_SPRING`). Tapping the 9:16 card preview
+    also cycles themes with a smooth spring crossfade.
+- **Primary Bottom Row (Exact Image B & C Layout):**
+  * Left: Circular **Liquid Glass Download Button** (download-arrow SVG) —
+    renders and downloads a clean `1080x1920` PNG via `<canvas>` (matching the
+    EXACT visual preview, without any waveform bar in Music mode), triggering
+    an animated checkmark + Dynamic Island toast (`Saved to Gallery`).
+  * Right: Full-flex **Luminous Iridescent Frosted-White Liquid Glass CTA Pill**
+    (`Share to Story` with crisp share SVG and dark high-contrast text) using
+    `navigator.share` with image file blob + graceful PNG download fallback.
+
+================================================================================
+[SECTION 3: PRECISION iOS 26 MOTION & ZERO-REGRESSION CHECKLIST]
+--------------------------------------------------------------------------------
+Apply calibrated Apple Spring physics (`IOS_TAP_SPRING`, `IOS_PILL_SPRING`,
+`IOS_SHEET_SPRING`) and Touch-Flex illumination + subtle boldening on EVERY
+button, pill, card, and row in both views.
+
+Verify all 8 checkpoints before finishing:
+[ ] 1. "Browse all" / Genre category grid is 100% REMOVED from the Search page.
+[ ] 2. Search input bar has NO microphone icon anywhere.
+[ ] 3. Search page opens directly into Search Bar -> `Your Daily Mix` ->
+       `Popular Artists` -> `Quick Picks` -> `Popular Albums` (all live APIs intact).
+[ ] 4. Share Studio Music Card has NO waveform bar inside the glass plaque
+       (only Cover Art + Title + Artist inside the plaque).
+[ ] 5. Share Studio Lyrics Card matches Image C with crisp RTL Persian/English
+       lyrics, tap-to-pick lines, and working `1080x1920` PNG export / Share.
+[ ] 6. Global Squircle Mini-Player is FULL-WIDTH (Previous + Play/Pause + Next
+       + dynamic cover rim glow) above the intact 6-tab Bottom Navigation Bar.
+[ ] 7. ZERO emojis, ZERO white search box, ZERO neon-green buttons anywhere.
+[ ] 8. ZERO regressions to Home, Library, Playlists, Wrapped, Settings, Now
+       Playing, or Lyrics.
+
+START IMPLEMENTATION NOW.
+================================================================================

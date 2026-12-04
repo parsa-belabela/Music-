@@ -1,0 +1,184 @@
+================================================================================
+ADDENDUM PROMPT — AURA "LISTENING WRAPPED 2026" (LIQUID GLASS + HOLOGRAPHIC)
+APPEND THIS DIRECTLY TO THE PREVIOUS TARGETED POLISH PROMPT
+ATTACHED WRAPPED VISUAL REFERENCES: 4 HIGH-RES SCREENS (WRAPPED IMAGES 1–4)
+================================================================================
+
+[SECTION 0: STRICT SCOPE LOCK — WRAPPED MODULE ONLY]
+--------------------------------------------------------------------------------
+CRITICAL INSTRUCTION:
+This addendum applies **EXCLUSIVELY to the `Wrapped` tab and its full-screen
+Interactive Wrapped Story**.
+- DO NOT alter, delete, or break any other pages (Home, Search, Library,
+  Playlists, Settings, Now Playing, Lyrics) or Cloudflare backend stats hooks.
+- PRESERVE 100% of existing listening-history calculations, play counts,
+  listening minutes, streaks, and top tracks/artists data from the app's
+  existing state/Cloudflare storage.
+- KEEP the global **6-tab Bottom Navigation Bar** (`Home | Search | Library |
+  Playlists | Wrapped | Settings`) AND the **Floating Squircle Mini-Player**
+  (with dynamic cover-art rim glow + Previous / Play-Pause / Next buttons)
+  docked cleanly at the bottom of the main Wrapped dashboard.
+- ZERO Unicode emojis anywhere — 100% Apple SF Symbols-style SVGs and crisp
+  glass/holographic visuals.
+- Replace any tiny third-party logo on the holographic pass strip with a clean,
+  minimalist **Aura** vector emblem.
+
+================================================================================
+[SECTION 1: MAIN "LISTENING WRAPPED" DASHBOARD (REFERENCE: WRAPPED IMAGE 1)]
+--------------------------------------------------------------------------------
+Completely replace the old flat green Wrapped screen with this flagship iOS 26
+Liquid Glass dashboard:
+
+1. HEADER & STATUS PILL:
+   - Top-left: Bold `Listening Wrapped` title + muted subtitle (`Your listening
+     stats & highlights`).
+   - Top-right: Translucent Liquid Glass `Unlocked` pill with a crisp lock-open
+     SVG icon (subtly illuminates on tap).
+
+2. SLIDING LIQUID GLASS SEGMENTED CONTROL (`Weekly` | `Monthly` | `Yearly`):
+   - Replace the old separate green/dark pills with a unified iOS 26 Liquid
+     Glass segmented track.
+   - Uses Framer Motion `layoutId="wrappedPeriodPill"` with `IOS_PILL_SPRING`:
+     tapping between `Weekly`, `Monthly`, and `Yearly` smoothly stretches and
+     glides an illuminated Liquid Glass capsule underneath the active label
+     while the text subtly boldens and brightens.
+   - Locked periods display a crisp padlock SVG; tapping a locked period runs a
+     gentle horizontal spring micro-shake (`x: [0, -4, 4, -2, 0]`) + brief
+     Liquid Glass toast explaining how many more listening days are needed.
+
+3. HERO LIQUID GLASS STATS CARD:
+   - Large rounded Liquid Glass panel (`border-radius: 28px`) with crisp white
+     specular rim highlights and a soft ambient radial aura behind it.
+   - Top label: `WEEKLY WRAPPED` (updates dynamically per selected period).
+   - **Animated Count-Up Metric:** Large bold minutes number (e.g., `278`)
+     smoothly counts up from `0` using `tabular-nums` whenever the page mounts
+     or the period changes, followed by `Minutes Listened • 4.6 Hours`.
+   - **4-Column Glass Sub-Card:** `Streams`, `Artists`, `Completed %`, `Streak`
+     separated by ultra-fine vertical glass hairlines (`rgba(255,255,255,0.10)`).
+   - **Iridescent Liquid Glass CTA Button (`Watch Wrapped Story`):**
+     * Full-width rounded glass pill with a subtle prismatic lavender/peach/blue
+       edge glow and Play triangle SVG.
+     * Pressing triggers iOS 26 **Touch-Flex illumination** (`scale: 0.965`,
+       radial pointer glow, subtle label boldening) and smoothly expands into
+       the full-screen **Interactive Wrapped Story**.
+
+4. "TOP 5 ANTHEMS" LIST:
+   - Header row: Bold `Top 5 Anthems` + right-aligned Liquid Glass `Play` pill
+     (immediately queues and plays the Top 5).
+   - Staggered spring entrance (`0.04s` per row) for ranked tracks `#1` to `#5`:
+     * Rank number (`#1` highlighted in soft emerald/mint or accent glow),
+       rounded `46px` artwork, bold Track Title, Artist subtitle, play count
+       (`6x`), and total time (`19m 26s`).
+     * Tapping any row plays that track immediately with Touch-Flex glass
+       illumination and shows a live animated 3-bar equalizer overlay on its
+       thumbnail.
+
+================================================================================
+[SECTION 2: INTERACTIVE FULL-SCREEN "WRAPPED STORY" ENGINE]
+--------------------------------------------------------------------------------
+When `Watch Wrapped Story` is tapped, launch a silky, full-screen, gesture-driven
+story player (`z-index` above tab bar and mini-player):
+- **Top Segmented Glass Progress Bars:** Smoothly animate across each slide
+  (e.g., 7 seconds per slide).
+- **Top-Right Floating Glass Orbs:**
+  * Mute / Unmute Audio Preview SVG orb (morphs smoothly).
+  * Close (`X`) SVG orb.
+- **Native Story Gestures:**
+  * Tap right 65% of screen -> Next slide (smooth crossfade + spring scale).
+  * Tap left 35% of screen -> Previous slide.
+  * Press & Hold anywhere -> Pauses progress bar and slightly softens chrome UI.
+  * Swipe Down -> Elastic pull-to-dismiss (`useMotionValue` + `IOS_SHEET_SPRING`)
+    shrinking cleanly back into the Wrapped dashboard.
+- **Background Audio Crossfade:** Automatically fades in a soft preview of the
+  user's #1 track (or the active artist's top track on artist slides) and
+  gracefully restores previous playback state when closing the story.
+
+================================================================================
+[SECTION 3: STORY SLIDE 1 — "MY SOUND STATUS" (REFERENCE: WRAPPED IMAGE 2)]
+--------------------------------------------------------------------------------
+- **Dynamic Algorithmic Status Calculation:**
+  Automatically compute the user's real listening persona from their playback
+  history:
+  * **`Married`** (e.g., >45% listening concentrated on 1 artist & low skip rate)
+    — Centerpiece: Iridescent chrome-glass twin cherries visual.
+  * **`Night Owl`** (peak listening between 00:00 and 05:00) — Centerpiece:
+    Luminous chrome-glass crescent moon visual.
+  * **`Explorer`** (high artist diversity) — Centerpiece: Holographic liquid
+    compass/prism visual.
+  * **`On Repeat`** (high replay ratio on top tracks) — Centerpiece: Iridescent
+    chrome-glass infinity ring visual.
+- **Visual & Motion Choreography:**
+  * Dark obsidian ambient canvas with soft orbiting lavender/rose mesh glow.
+  * `My Sound Status` subtitle + bold metallic-lavender display title (`Married`).
+  * Centerpiece floats with a silky, continuous zero-gravity levitation loop
+    (`y: [-6px, 6px]`, `rotate: [-1.5deg, 1.5deg]`) and responds to pointer/tilt.
+  * **Liquid Glass Caption Card:** Translucent rounded glass card (`border-radius:
+    24px`) with bright top-left specular catch-light containing the dynamic
+    personalized stat sentence (e.g., *"I am happily committed. 62% of listening
+    days went to the same artist, and I rarely pressed skip before a track played
+    out."*).
+  * Footer: `AURA WRAPPED • 2026` on left + Liquid Glass **`Share Card`** pill
+    on right (renders a clean, high-res 9:16 PNG via `<canvas>` without story
+    UI buttons for instant sharing).
+
+================================================================================
+[SECTION 4: STORY SLIDE 2 — HOLOGRAPHIC "MY TOP ARTIST" PASS (WRAPPED IMAGE 3)]
+--------------------------------------------------------------------------------
+- **Asymmetric Collectible Holographic Pass Design:**
+  * Signature rounded top-left arch + sleek straight right edge with a vertical
+    iridescent foil strip reading: `[Aura Vector Icon] 2026 WRAPPED | 1ST TOP
+    ARTIST | [Serial #]`.
+  * Circular monochrome/high-contrast portrait frame of the user's #1 Artist
+    (using their real artist/cover image from Cloudflare).
+  * Bold Artist Name, hairline divider, and 2 crisp stats: `TOP FAN %` (e.g.,
+    `0.7%`) and `TOTAL TIME` (e.g., `312 mins`).
+- **REAL-TIME 3D HOLOGRAPHIC FOIL PHYSICS (SIGNATURE INTERACTION):**
+  * Track pointer movement on desktop (`onPointerMove`) AND device tilt on
+    mobile (`DeviceOrientationEvent`, safely guarded) to drive smooth spring
+    `rotateX` / `rotateY` (±12 deg) with `perspective(1000px)`.
+  * Simultaneously shift a diagonal **rainbow holographic sheen gradient**
+    (`mix-blend-mode: color-dodge` / `overlay`) across the pass surface and
+    vertical metallic strip so it shimmers like a real physical foil trading
+    card!
+- **Footer Actions:** `AURA WRAPPED • 2026` emblem on left + Liquid Glass
+  **`Save Pass`** and **`Share`** pills on right (exporting a crisp PNG).
+
+================================================================================
+[SECTION 5: STORY SLIDE 3 — FANNED 5-CARD "MY TOP ARTISTS" DECK (WRAPPED IMAGE 4)]
+--------------------------------------------------------------------------------
+- **Layout:**
+  * Title: `My Top Artists`.
+  * **5 Tilted Smoked-Glass Collectible Cards** arranged in a fanned 2-row deck
+    (Top row: #1 & #2 slightly angled; Bottom row: #3, #4 & #5 subtly fanned),
+    each with its own vertical holographic `2026 WRAPPED` strip, circular artist
+    portrait, Artist Name, and compact `Top % • Minutes` line.
+  * **Bottom Liquid Glass Ranking Panel:** Clean frosted glass card listing
+    `1` through `5` with bold typography.
+- **INTERACTIVE TAP-TO-INSPECT + AUDIO PREVIEW (BOSS-LEVEL POLISH):**
+  * On slide entrance, the 5 cards deal into place with a silky staggered
+    spring fan-out animation (`0.06s` stagger).
+  * **Tapping ANY of the 5 cards** springs that card smoothly forward to the
+    center (`scale: 1.18`, `rotate: 0deg`, `zIndex: 30`) while gently dimming
+    and blurring the other 4 cards — AND smoothly crossfades in a preview of
+    that artist's most-played track! Tapping again (or tapping outside) springs
+    the card smoothly back into the deck.
+- **Footer:** `AURA WRAPPED • 2026`, pagination dots, and Liquid Glass
+  **`Share Story`** pill.
+
+================================================================================
+[SECTION 6: WRAPPED EXECUTION CHECKLIST]
+--------------------------------------------------------------------------------
+Verify before finishing:
+[ ] 1. Main Wrapped dashboard matches Wrapped Image 1 (no flat green buttons,
+       sliding glass `Weekly | Monthly | Yearly` pill, count-up minutes,
+       iridescent `Watch Wrapped Story` CTA, animated `Top 5 Anthems`).
+[ ] 2. Global 6-tab bottom bar + Squircle Mini-Player remain intact on the
+       Wrapped dashboard.
+[ ] 3. Interactive Story supports tap-next/prev, hold-to-pause, swipe-down
+       dismiss, mute toggle, and PNG export on every slide.
+[ ] 4. Slide 1 (`My Sound Status`), Slide 2 (3D Holographic `My Top Artist`
+       Pass with Aura emblem & live tilt sheen), and Slide 3 (Interactive
+       5-card fanned deck with tap-to-inspect) all run at silky 60fps.
+[ ] 5. ZERO emojis anywhere and ZERO regressions to other app pages or
+       Cloudflare data.
+================================================================================

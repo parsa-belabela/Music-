@@ -39,11 +39,30 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import com.example.network.CloudflareNetworkStack
+
 data class ConnectedAudioDevice(
     val name: String,
     val isAirPods: Boolean,
     val isBluetooth: Boolean,
     val isHeadphones: Boolean
+)
+
+enum class AudioOutputCategory {
+    SPEAKER,
+    AIRPODS,
+    BLUETOOTH,
+    WIRED_HEADPHONES,
+    USB_AUDIO
+}
+
+data class AudioOutputDeviceOption(
+    val id: Int,
+    val name: String,
+    val category: AudioOutputCategory,
+    val isActive: Boolean
 )
 
 /**
@@ -88,6 +107,22 @@ class AudioEngine(private val context: Context) {
 
     private val _connectedDevice = MutableStateFlow<ConnectedAudioDevice?>(null)
     val connectedDevice: StateFlow<ConnectedAudioDevice?> = _connectedDevice.asStateFlow()
+
+    private val _availableOutputDevices = MutableStateFlow<List<AudioOutputDeviceOption>>(emptyList())
+    val availableOutputDevices: StateFlow<List<AudioOutputDeviceOption>> = _availableOutputDevices.asStateFlow()
+
+    private val _autoMixEnabled = MutableStateFlow(false)
+    val autoMixEnabled: StateFlow<Boolean> = _autoMixEnabled.asStateFlow()
+
+    fun setAutoMixEnabled(enabled: Boolean) {
+        _autoMixEnabled.value = enabled
+        continuousMixEnabled = enabled
+        crossfadeSeconds = if (enabled) 4 else 1
+    }
+
+    fun refreshAudioOutputDevices() {
+        updateConnectedAudioDevices()
+    }
 
     private var isEqEnabled: Boolean = true
     private var currentEqBands: List<Float> = listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)
@@ -216,6 +251,8 @@ class AudioEngine(private val context: Context) {
         try {
             val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             var detected: ConnectedAudioDevice? = null
+            val options = mutableListOf<AudioOutputDeviceOption>()
+            var hasExternalActive = false
 
             for (device in devices) {
                 val type = device.type
@@ -230,35 +267,70 @@ class AudioEngine(private val context: Context) {
                         name.contains("WH-", ignoreCase = true) ||
                         name.contains("WF-", ignoreCase = true)
 
-                val isHeadphones = type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                val isUsb = type == AudioDeviceInfo.TYPE_USB_HEADSET || type == AudioDeviceInfo.TYPE_USB_DEVICE
+                val isWired = type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
                         type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                        type == AudioDeviceInfo.TYPE_USB_HEADSET
+                        isUsb
 
                 if (isAirPods) {
+                    val label = if (name.isNotBlank()) name else "AirPods"
                     detected = ConnectedAudioDevice(
-                        name = if (name.isNotBlank()) name else "AirPods",
+                        name = label,
                         isAirPods = true,
                         isBluetooth = true,
                         isHeadphones = true
                     )
-                    break
-                } else if (isBluetooth && detected == null) {
-                    detected = ConnectedAudioDevice(
-                        name = if (name.isNotBlank()) name else "Bluetooth Audio",
-                        isAirPods = false,
-                        isBluetooth = true,
-                        isHeadphones = true
-                    )
-                } else if (isHeadphones && detected == null) {
-                    detected = ConnectedAudioDevice(
-                        name = if (name.isNotBlank()) name else "Headphones",
-                        isAirPods = false,
-                        isBluetooth = false,
-                        isHeadphones = true
+                    hasExternalActive = true
+                    options.add(AudioOutputDeviceOption(device.id, label, AudioOutputCategory.AIRPODS, isActive = true))
+                } else if (isBluetooth) {
+                    val label = if (name.isNotBlank()) name else "Bluetooth Audio"
+                    val primary = detected == null
+                    if (primary) {
+                        detected = ConnectedAudioDevice(
+                            name = label,
+                            isAirPods = false,
+                            isBluetooth = true,
+                            isHeadphones = true
+                        )
+                        hasExternalActive = true
+                    }
+                    options.add(AudioOutputDeviceOption(device.id, label, AudioOutputCategory.BLUETOOTH, isActive = primary))
+                } else if (isWired) {
+                    val label = if (name.isNotBlank()) name else if (isUsb) "USB Audio" else "Wired Headphones"
+                    val primary = detected == null
+                    if (primary) {
+                        detected = ConnectedAudioDevice(
+                            name = label,
+                            isAirPods = false,
+                            isBluetooth = false,
+                            isHeadphones = true
+                        )
+                        hasExternalActive = true
+                    }
+                    options.add(
+                        AudioOutputDeviceOption(
+                            device.id,
+                            label,
+                            if (isUsb) AudioOutputCategory.USB_AUDIO else AudioOutputCategory.WIRED_HEADPHONES,
+                            isActive = primary
+                        )
                     )
                 }
             }
+
+            // Always include the built-in speaker option
+            val speakerName = if (Build.MODEL.isNullOrBlank()) "Phone Speaker" else "${Build.MODEL} Speaker"
+            options.add(
+                AudioOutputDeviceOption(
+                    id = -1,
+                    name = speakerName,
+                    category = AudioOutputCategory.SPEAKER,
+                    isActive = !hasExternalActive
+                )
+            )
+
             _connectedDevice.value = detected
+            _availableOutputDevices.value = options.distinctBy { "${it.category}_${it.name}" }
         } catch (e: Exception) {
             Log.w(tag, "Failed checking audio devices: ${e.message}")
         }
@@ -286,21 +358,31 @@ class AudioEngine(private val context: Context) {
             track.uri.contains("aura_track_")
     }
 
+    private val attemptedFallbackUrls = mutableSetOf<String>()
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun getOrCreateExoPlayer(): ExoPlayer {
         exoPlayer?.let { return it }
-        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15000)
-            .setReadTimeoutMs(15000)
-            .setUserAgent("Mozilla/5.0")
-        val dataSourceFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
+        val okHttpDataSourceFactory = CloudflareNetworkStack.createExoPlayerDataSourceFactory()
+        val dataSourceFactory = DefaultDataSource.Factory(context, okHttpDataSourceFactory)
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
             .setConstantBitrateSeekingAlwaysEnabled(true)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 15_000,
+                /* maxBufferMs = */ 45_000,
+                /* bufferForPlaybackMs = */ 1_200,
+                /* bufferForPlaybackAfterRebufferMs = */ 2_500
+            )
+            .build()
 
         val player = ExoPlayer.Builder(context)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
             .setAudioAttributes(
                 androidx.media3.common.AudioAttributes.Builder()
                     .setUsage(androidx.media3.common.C.USAGE_MEDIA)
@@ -416,10 +498,47 @@ class AudioEngine(private val context: Context) {
                 val active = currentActiveTrack
                 Log.e(tag, "ExoPlayer error for ${active?.title}: ${error.message}", error)
                 if (active != null) {
-                    val fallbackUrl = OnlineMusicRepository.getFallbackStreamUrl(active)
-                    if (fallbackUrl != null && fallbackUrl != active.uri) {
-                        Log.d(tag, "Switching ExoPlayer to fallback stream URL: $fallbackUrl")
-                        playTrack(active.copy(uri = fallbackUrl), _currentPosition.value, autoPlay = _isPlayWhenReady.value)
+                    attemptedFallbackUrls.add(active.uri)
+                    val fallbackCandidates = buildList {
+                        OnlineMusicRepository.getFallbackStreamUrl(active)?.let { add(it) }
+                        val rawId = active.id.removePrefix("online_")
+                        val encodedId = try { java.net.URLEncoder.encode(rawId, "UTF-8") } catch (_: Exception) { rawId }
+                        val base = OnlineMusicRepository.WORKER_URL.trimEnd('/')
+                        add("$base/stream?id=$encodedId")
+                        add("$base/stream?id=$encodedId&dl=1")
+                        add("$base/download?id=$encodedId")
+                    }.distinct().filter { it.isNotBlank() && !attemptedFallbackUrls.contains(it) }
+
+                    val nextCandidate = fallbackCandidates.firstOrNull()
+                    if (nextCandidate != null) {
+                        Log.d(tag, "Switching ExoPlayer to resilient fallback stream URL: $nextCandidate")
+                        attemptedFallbackUrls.add(nextCandidate)
+                        playTrackInternalKeepRetry(
+                            active.copy(uri = nextCandidate),
+                            _currentPosition.value,
+                            autoPlay = _isPlayWhenReady.value
+                        )
+                        return
+                    }
+
+                    // Final resilient rescue: buffer to hidden cache via OkHttp streamingClient and auto-play locally
+                    if (active.uri.startsWith("http://") || active.uri.startsWith("https://")) {
+                        _status.value = PlayerStatus.BUFFERING
+                        OnlineCacheHolder.warmStreamBufferInBackground(context, active) { bufferedFile ->
+                            if (bufferedFile != null && currentActiveTrack?.id == active.id) {
+                                Log.d(tag, "Rescued stream via OkHttp local buffer: ${bufferedFile.absolutePath}")
+                                playTrackInternalKeepRetry(
+                                    active.copy(uri = bufferedFile.absolutePath),
+                                    0L,
+                                    autoPlay = _isPlayWhenReady.value
+                                )
+                            } else if (currentActiveTrack?.id == active.id) {
+                                _status.value = PlayerStatus.ERROR
+                                _isPlayWhenReady.value = false
+                                stopProgressTracker()
+                                onError?.invoke("خطا در پخش آنلاین: ${error.localizedMessage ?: "اتصال برقرار نشد"}")
+                            }
+                        }
                         return
                     }
                 }
@@ -547,6 +666,11 @@ class AudioEngine(private val context: Context) {
     }
 
     fun playTrack(track: Track, startPositionMs: Long = 0L, autoPlay: Boolean = true) {
+        attemptedFallbackUrls.clear()
+        playTrackInternalKeepRetry(track, startPositionMs, autoPlay)
+    }
+
+    private fun playTrackInternalKeepRetry(track: Track, startPositionMs: Long = 0L, autoPlay: Boolean = true) {
         val currentTransitionId = transitionId.incrementAndGet()
         currentActiveTrack = track
         _isPlayWhenReady.value = autoPlay
@@ -603,11 +727,21 @@ class AudioEngine(private val context: Context) {
                         if (f.exists() && f.length() > 16_384L) {
                             Uri.fromFile(f)
                         } else {
+                            val resolved = OnlineMusicRepository.resolveWorkerUrl(track.uri)
                             val fallback = OnlineMusicRepository.getFallbackStreamUrl(track)
-                            Uri.parse(fallback ?: track.uri)
+                            Uri.parse(
+                                when {
+                                    resolved.startsWith("http") -> resolved
+                                    !fallback.isNullOrBlank() -> fallback
+                                    else -> track.uri
+                                }
+                            )
                         }
                     }
-                    else -> Uri.parse(track.uri)
+                    else -> {
+                        val resolved = OnlineMusicRepository.resolveWorkerUrl(track.uri)
+                        Uri.parse(resolved.ifBlank { track.uri })
+                    }
                 }
 
                 exo.repeatMode = if (repeatMode == RepeatMode.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF

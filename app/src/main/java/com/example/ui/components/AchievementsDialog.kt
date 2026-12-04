@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.widget.Toast
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -22,6 +23,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -30,6 +32,8 @@ import com.example.data.model.AppLanguage
 import com.example.monetization.AchievementItem
 import com.example.monetization.AchievementManager
 import com.example.ui.theme.GlassThickness
+import com.example.ui.theme.LiquidMotion
+import com.example.ui.theme.iosTouchFlex
 import com.example.ui.theme.liquidGlass
 
 @Composable
@@ -41,7 +45,8 @@ fun AchievementsDialog(
     onRewardClaimed: (Int) -> Unit
 ) {
     val context = LocalContext.current
-    val gold = Color(0xFFFFD700)
+    val gold = Color(0xFFFBBF24)
+    val isFa = lang == AppLanguage.PERSIAN
 
     Dialog(onDismissRequest = onDismiss) {
         Box(
@@ -49,21 +54,22 @@ fun AchievementsDialog(
                 .fillMaxWidth()
                 .padding(vertical = 24.dp)
                 .liquidGlass(
-                    shape = RoundedCornerShape(28.dp),
+                    shape = RoundedCornerShape(30.dp),
                     thickness = GlassThickness.THICK,
-                    tintColor = palette.primary,
-                    tintAlpha = 0.32f
+                    tintColor = Color(0xFF14151B),
+                    tintAlpha = 0.42f,
+                    borderWidth = 1.dp,
+                    accentColor = Color.White.copy(alpha = 0.30f)
                 )
                 .padding(20.dp)
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                // Header Icon
                 Box(
                     modifier = Modifier
-                        .size(52.dp)
+                        .size(54.dp)
                         .clip(CircleShape)
-                        .background(gold.copy(alpha = 0.2f))
-                        .border(1.dp, gold.copy(alpha = 0.6f), CircleShape),
+                        .background(gold.copy(alpha = 0.16f))
+                        .border(1.dp, gold.copy(alpha = 0.55f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -77,25 +83,27 @@ fun AchievementsDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
-                    text = if (lang == AppLanguage.PERSIAN) "دستاوردها و هدایای وفاداری" else "Achievements & Loyalty Gifts",
+                    text = if (isFa) "دستاوردها و هدایای وفاداری" else "Achievements & Loyalty Gifts",
                     style = MaterialTheme.typography.titleLarge.copy(
                         color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp
+                    ),
+                    textAlign = TextAlign.Center
                 )
 
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = if (lang == AppLanguage.PERSIAN)
-                        "با گوش دادن مستمر به موسیقی، دستاورد کسب کنید و اشتراک VIP رایگان هدیه بگیرید."
+                    text = if (isFa)
+                        "با گوش دادن مستمر به موسیقی، دستاورد کسب کنید و اشتراک ویژه هدیه بگیرید."
                     else
-                        "Earn milestones by listening to music and unlock free VIP passes.",
+                        "Earn milestones by listening to music and unlock loyalty passes.",
                     style = MaterialTheme.typography.bodySmall.copy(
-                        color = Color(0xFFC0C0D4),
+                        color = Color(0xFFB4B4C4),
                         fontSize = 12.sp
                     ),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    textAlign = TextAlign.Center
                 )
 
                 Spacer(modifier = Modifier.height(18.dp))
@@ -109,16 +117,14 @@ fun AchievementsDialog(
                     items(achievements) { item ->
                         AchievementRow(
                             item = item,
-                            palette = palette,
                             lang = lang,
                             onClaim = {
                                 val hours = AchievementManager.claimReward(context, item.id)
                                 if (hours > 0) {
                                     Toast.makeText(
                                         context,
-                                        if (lang == AppLanguage.PERSIAN)
-                                            "هدیه $hours ساعته VIP با موفقیت به شما تقدیم شد! 🎉"
-                                        else "$hours hours of VIP granted! Enjoy 🎉",
+                                        if (isFa) "هدیه $hours ساعته VIP با موفقیت فعال شد"
+                                        else "$hours hours of VIP pass unlocked",
                                         Toast.LENGTH_LONG
                                     ).show()
                                     onRewardClaimed(hours)
@@ -132,11 +138,20 @@ fun AchievementsDialog(
 
                 Button(
                     onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.primary)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .iosTouchFlex(pressedScale = 0.96f),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White.copy(alpha = 0.14f),
+                        contentColor = Color.White
+                    )
                 ) {
-                    Text(if (lang == AppLanguage.PERSIAN) "بستن" else "Close")
+                    Text(
+                        text = if (isFa) "بستن" else "Close",
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
@@ -146,22 +161,28 @@ fun AchievementsDialog(
 @Composable
 private fun AchievementRow(
     item: AchievementItem,
-    palette: AmbientPalette,
     lang: AppLanguage,
     onClaim: () -> Unit
 ) {
-    val gold = Color(0xFFFFD700)
-    val progress = if (item.target > 0) (item.current.toFloat() / item.target.toFloat()).coerceIn(0f, 1f) else 1f
+    val gold = Color(0xFFFBBF24)
+    val mint = Color(0xFF34D399)
+    val isFa = lang == AppLanguage.PERSIAN
+    val targetProgress = if (item.target > 0) (item.current.toFloat() / item.target.toFloat()).coerceIn(0f, 1f) else 1f
+    val animatedProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = LiquidMotion.iosSheet(),
+        label = "achievementProgress_${item.id}"
+    )
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(Color.White.copy(alpha = 0.06f))
             .border(
-                1.dp,
+                0.9.dp,
                 if (item.isUnlocked) gold.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.12f),
-                RoundedCornerShape(16.dp)
+                RoundedCornerShape(18.dp)
             )
             .padding(14.dp)
     ) {
@@ -173,45 +194,62 @@ private fun AchievementRow(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (lang == AppLanguage.PERSIAN) item.titleFa else item.titleEn,
+                        text = if (isFa) item.titleFa else item.titleEn,
                         style = MaterialTheme.typography.bodyMedium.copy(
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
+                            fontSize = 13.5.sp
                         )
                     )
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (lang == AppLanguage.PERSIAN) item.descFa else item.descEn,
+                        text = if (isFa) item.descFa else item.descEn,
                         style = MaterialTheme.typography.bodySmall.copy(
-                            color = Color(0xFFB0B0C4),
-                            fontSize = 11.sp
+                            color = Color(0xFFA8A8B8),
+                            fontSize = 11.5.sp
                         )
                     )
                 }
 
+                Spacer(modifier = Modifier.width(8.dp))
+
                 if (item.isUnlocked) {
                     if (item.isRewardClaimed) {
-                        Surface(
-                            color = Color(0x334CAF50),
-                            shape = RoundedCornerShape(8.dp)
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(mint.copy(alpha = 0.18f))
+                                .border(0.6.dp, mint.copy(alpha = 0.45f), RoundedCornerShape(50))
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = mint,
+                                modifier = Modifier.size(13.dp)
+                            )
                             Text(
-                                text = if (lang == AppLanguage.PERSIAN) "دریافت شده ✓" else "Claimed ✓",
-                                style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFF81C784)),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                text = if (isFa) "دریافت شده" else "Claimed",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = mint,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             )
                         }
                     } else if (item.vipRewardHours > 0) {
                         Button(
                             onClick = onClaim,
                             colors = ButtonDefaults.buttonColors(containerColor = gold, contentColor = Color.Black),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.iosTouchFlex(pressedScale = 0.94f)
                         ) {
                             Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = if (lang == AppLanguage.PERSIAN) "دریافت VIP هدیه" else "Claim VIP",
+                                text = if (isFa) "دریافت VIP" else "Claim VIP",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                             )
                         }
@@ -220,7 +258,7 @@ private fun AchievementRow(
                     Icon(
                         imageVector = Icons.Default.Lock,
                         contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.4f),
+                        tint = Color.White.copy(alpha = 0.38f),
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -228,27 +266,39 @@ private fun AchievementRow(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Progress Bar
+            // Smooth Animated Liquid Progress Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                LinearProgressIndicator(
-                    progress = { progress },
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp)),
-                    color = if (item.isUnlocked) gold else palette.accent,
-                    trackColor = Color.White.copy(alpha = 0.15f)
-                )
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(Color.White.copy(alpha = 0.12f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(animatedProgress)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    if (item.isUnlocked) listOf(gold, Color(0xFFFDE68A))
+                                    else listOf(mint, Color(0xFF5EEAD4))
+                                )
+                            )
+                    )
+                }
 
                 Text(
                     text = "${item.current} / ${item.target}",
                     style = MaterialTheme.typography.labelSmall.copy(
-                        color = Color(0xFFC0C0D4),
-                        fontSize = 10.sp
+                        color = Color(0xFFB8B8C8),
+                        fontSize = 10.5.sp,
+                        fontFeatureSettings = "tnum"
                     )
                 )
             }

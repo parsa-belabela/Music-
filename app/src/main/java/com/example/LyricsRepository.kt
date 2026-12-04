@@ -16,11 +16,11 @@ data class LyricLine(
 
 object LyricsRepository {
 
-    // دریافت متن کامل و هماهنگ آهنگ از LRCLIB
+    // دریافت متن کامل و هماهنگ آهنگ از LRCLIB (با تایم‌اوت کوتاه و بدون مسدودسازی پخش صوتی)
     suspend fun fetchLyrics(artist: String, trackName: String, durationSec: Int): List<LyricLine> = withContext(Dispatchers.IO) {
         val lyricsList = mutableListOf<LyricLine>()
-        var connection: HttpURLConnection? = null
         try {
+            val client = com.example.network.CloudflareNetworkStack.auxiliaryClient
             val cleanArtist = artist.substringBefore(" feat").substringBefore(" ft.").substringBefore(",").trim().ifBlank { artist.trim() }
             val cleanTrack = trackName.substringBefore("(").substringBefore("-").trim().ifBlank { trackName.trim() }
 
@@ -28,93 +28,76 @@ object LyricsRepository {
             val encodedTrack = URLEncoder.encode(trackName.trim(), "UTF-8")
             val urlStr = "https://lrclib.net/api/get?artist_name=$encodedArtist&track_name=$encodedTrack&duration=$durationSec"
 
-            connection = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 5000
-                readTimeout = 5000
-                setRequestProperty("User-Agent", "AuraMusicPlayer/2.0 (https://lrclib.net)")
-            }
-
-            if (connection.responseCode == HttpURLConnection.HTTP_OK) {
-                val responseText = connection.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(responseText)
-
-                // اولویت با متن هماهنگ با زمان (Synced) است
-                val syncedLyrics = json.optString("syncedLyrics", "")
-                if (syncedLyrics.isNotBlank() && syncedLyrics != "null") {
-                    val parsed = parseSyncedLyrics(syncedLyrics)
-                    if (parsed.isNotEmpty()) return@withContext parsed
-                }
-
-                // اگر متن هماهنگ نبود، متن ساده (Plain) را خط به خط برمی‌گردانیم
-                val plainLyrics = json.optString("plainLyrics", "")
-                if (plainLyrics.isNotBlank() && plainLyrics != "null") {
-                    plainLyrics.lines().forEach { line ->
-                        if (line.isNotBlank()) {
-                            lyricsList.add(LyricLine(0L, line.trim()))
+            try {
+                val req = okhttp3.Request.Builder()
+                    .url(urlStr)
+                    .header("User-Agent", "AuraMusicPlayer/2.0 (https://lrclib.net)")
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val responseText = resp.body?.string().orEmpty()
+                        if (responseText.isNotBlank()) {
+                            val json = JSONObject(responseText)
+                            val syncedLyrics = json.optString("syncedLyrics", "")
+                            if (syncedLyrics.isNotBlank() && syncedLyrics != "null") {
+                                val parsed = parseSyncedLyrics(syncedLyrics)
+                                if (parsed.isNotEmpty()) return@withContext parsed
+                            }
+                            val plainLyrics = json.optString("plainLyrics", "")
+                            if (plainLyrics.isNotBlank() && plainLyrics != "null") {
+                                plainLyrics.lines().forEach { line ->
+                                    if (line.isNotBlank()) lyricsList.add(LyricLine(0L, line.trim()))
+                                }
+                                if (lyricsList.isNotEmpty()) return@withContext lyricsList
+                            }
                         }
                     }
-                    if (lyricsList.isNotEmpty()) return@withContext lyricsList
                 }
-            }
+            } catch (_: Exception) {}
 
-            // فالبک خودکار: جستجو در LRCLIB با فرمت دقیق https://lrclib.net/api/search?q=${encodedArtist}+${encodedTrack}
-            connection.disconnect()
             val searchUrls = listOf(
                 "https://lrclib.net/api/search?q=${encodedArtist}+${encodedTrack}",
                 "https://lrclib.net/api/search?q=${URLEncoder.encode(cleanArtist, "UTF-8")}+${URLEncoder.encode(cleanTrack, "UTF-8")}"
             ).distinct()
 
             for (searchUrl in searchUrls) {
-                var searchConn: HttpURLConnection? = null
                 try {
-                    searchConn = (URL(searchUrl).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        connectTimeout = 8000
-                        readTimeout = 8000
-                        setRequestProperty("User-Agent", "AuraMusicPlayer/2.0 (https://lrclib.net)")
-                    }
-
-                    if (searchConn.responseCode == HttpURLConnection.HTTP_OK) {
-                        val searchRes = searchConn.inputStream.bufferedReader().use { it.readText() }
-                        val arr = JSONArray(searchRes)
-
-                        // اولویت اول: اولین آیتمی که دارای syncedLyrics معتبر است
-                        for (i in 0 until arr.length()) {
-                            val itemObj = arr.optJSONObject(i) ?: continue
-                            val synced = itemObj.optString("syncedLyrics", "")
-                            if (synced.isNotBlank() && synced != "null") {
-                                val parsed = parseSyncedLyrics(synced)
-                                if (parsed.isNotEmpty()) return@withContext parsed
-                            }
-                        }
-
-                        // اولویت دوم: اولین آیتمی که دارای plainLyrics معتبر است
-                        for (i in 0 until arr.length()) {
-                            val itemObj = arr.optJSONObject(i) ?: continue
-                            val plain = itemObj.optString("plainLyrics", "")
-                            if (plain.isNotBlank() && plain != "null") {
-                                plain.lines().forEach { line ->
-                                    if (line.isNotBlank()) {
-                                        lyricsList.add(LyricLine(0L, line.trim()))
+                    val req = okhttp3.Request.Builder()
+                        .url(searchUrl)
+                        .header("User-Agent", "AuraMusicPlayer/2.0 (https://lrclib.net)")
+                        .get()
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val searchRes = resp.body?.string().orEmpty()
+                            if (searchRes.isNotBlank()) {
+                                val arr = JSONArray(searchRes)
+                                for (i in 0 until arr.length()) {
+                                    val itemObj = arr.optJSONObject(i) ?: continue
+                                    val synced = itemObj.optString("syncedLyrics", "")
+                                    if (synced.isNotBlank() && synced != "null") {
+                                        val parsed = parseSyncedLyrics(synced)
+                                        if (parsed.isNotEmpty()) return@withContext parsed
                                     }
                                 }
-                                if (lyricsList.isNotEmpty()) return@withContext lyricsList
+                                for (i in 0 until arr.length()) {
+                                    val itemObj = arr.optJSONObject(i) ?: continue
+                                    val plain = itemObj.optString("plainLyrics", "")
+                                    if (plain.isNotBlank() && plain != "null") {
+                                        plain.lines().forEach { line ->
+                                            if (line.isNotBlank()) lyricsList.add(LyricLine(0L, line.trim()))
+                                        }
+                                        if (lyricsList.isNotEmpty()) return@withContext lyricsList
+                                    }
+                                }
                             }
                         }
                     }
-                } catch (_: Exception) {
-                } finally {
-                    searchConn?.disconnect()
-                }
+                } catch (_: Exception) {}
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        } finally {
-            connection?.disconnect()
-        }
+        } catch (_: Exception) {}
 
-        // اگر موردی پیدا نشد
         listOf(LyricLine(0L, "متنی برای این آهنگ یافت نشد."))
     }
 

@@ -2,11 +2,17 @@ package com.example.ui.components
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -42,14 +48,18 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -61,6 +71,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,12 +87,16 @@ import com.example.data.model.Track
 import com.example.ui.theme.AuraSpotifyGreen
 import com.example.ui.theme.AuraSurface
 import com.example.ui.theme.AuraSurfaceElevated
+import com.example.ui.theme.GlassThickness
+import com.example.ui.theme.LiquidMotion
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.liquidGlass
 import com.example.util.SongShareCardGenerator
 import com.example.util.StoryBackgroundStyle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.sin
 
 @Composable
@@ -97,7 +112,9 @@ fun LyricsView(
     baseFontSize: Float = 22f,
     activeTrackId: String = "",
     activeTrack: Track? = null,
-    onShareLyricsToStory: ((List<String>) -> Unit)? = null
+    onShareLyricsToStory: ((List<String>) -> Unit)? = null,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: (() -> Unit)? = null
 ) {
     LyricsView(
         lyrics = lyrics,
@@ -111,7 +128,9 @@ fun LyricsView(
         baseFontSize = baseFontSize,
         activeTrackId = activeTrackId,
         activeTrack = activeTrack,
-        onShareLyricsToStory = onShareLyricsToStory
+        onShareLyricsToStory = onShareLyricsToStory,
+        isFullscreen = isFullscreen,
+        onToggleFullscreen = onToggleFullscreen
     )
 }
 
@@ -129,19 +148,37 @@ fun LyricsView(
     baseFontSize: Float = 22f,
     activeTrackId: String = "",
     activeTrack: Track? = null,
-    onShareLyricsToStory: ((List<String>) -> Unit)? = null
+    onShareLyricsToStory: ((List<String>) -> Unit)? = null,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
 
-    var isCinematicFullscreen by remember { mutableStateOf(false) }
+    var internalFullscreen by remember { mutableStateOf(false) }
+    val isCinematicFullscreen = if (onToggleFullscreen != null) isFullscreen else internalFullscreen
+    val toggleFullscreenAction: () -> Unit = {
+        if (onToggleFullscreen != null) onToggleFullscreen() else internalFullscreen = !internalFullscreen
+    }
     var isFreestylePadOpen by remember { mutableStateOf(false) }
 
     var isSelectionMode by remember(activeTrackId) { mutableStateOf(false) }
     val selectedIndices = remember(activeTrackId) { mutableStateListOf<Int>() }
     var showStoryShareDialog by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = isFreestylePadOpen || showStoryShareDialog || isSelectionMode || (onToggleFullscreen == null && internalFullscreen)) {
+        when {
+            isFreestylePadOpen -> isFreestylePadOpen = false
+            showStoryShareDialog -> showStoryShareDialog = false
+            isSelectionMode -> {
+                isSelectionMode = false
+                selectedIndices.clear()
+            }
+            onToggleFullscreen == null && internalFullscreen -> internalFullscreen = false
+        }
+    }
 
     val freestylePrefs = remember {
         context.getSharedPreferences("aura_freestyle_pad", Context.MODE_PRIVATE)
@@ -155,7 +192,7 @@ fun LyricsView(
     LaunchedEffect(activeTrackId, lyrics.size, isFreestylePadOpen) {
         while (isActive) {
             liveClockMs = latestPositionProvider()
-            delay(32L)
+            delay(60L)
         }
     }
 
@@ -191,6 +228,9 @@ fun LyricsView(
         if (listState.isScrollInProgress) {
             isUserInteracting = true
             lastUserInteractionTime = System.currentTimeMillis()
+        } else if (isUserInteracting) {
+            delay(3200L)
+            isUserInteracting = false
         }
     }
 
@@ -198,7 +238,7 @@ fun LyricsView(
         if (isSelectionMode) return@LaunchedEffect
         if (activeIndex in effectiveLyrics.indices) {
             val now = System.currentTimeMillis()
-            if (isUserInteracting && (now - lastUserInteractionTime < 3000L)) {
+            if (isUserInteracting && (now - lastUserInteractionTime < 4000L)) {
                 return@LaunchedEffect
             }
             isUserInteracting = false
@@ -249,19 +289,6 @@ fun LyricsView(
         modifier = modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xFF090C15))
-            .background(liquidGlassBackground)
-            .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.22f),
-                        primaryTint.copy(alpha = 0.28f),
-                        Color.White.copy(alpha = 0.05f)
-                    )
-                ),
-                shape = RoundedCornerShape(20.dp)
-            )
     ) {
         if (isFreestylePadOpen) {
             Column(
@@ -491,79 +518,148 @@ fun LyricsView(
             return@Box
         }
 
-        val effectiveFontSize = if (isCinematicFullscreen) baseFontSize + 3f else baseFontSize + 1f
+        val effectiveFontSize = if (isCinematicFullscreen) (baseFontSize + 4.5f).coerceIn(25f, 32f) else (baseFontSize + 2f).coerceIn(22f, 28f)
+
+        val isInstrumentalIntro = effectiveLyrics.isNotEmpty() &&
+            effectiveLyrics.first().timestampMs > 1800L &&
+            liveClockMs < effectiveLyrics.first().timestampMs
+
+        val isSongPersian = remember(effectiveLyrics) {
+            effectiveLyrics.any { isPersianStoryText(it.text) }
+        }
+
+        val edgeFadeMask = remember {
+            Brush.verticalGradient(
+                0.0f to Color.Transparent,
+                0.08f to Color.White,
+                0.84f to Color.White,
+                1.0f to Color.Transparent
+            )
+        }
 
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = edgeFadeMask,
+                        blendMode = BlendMode.DstIn
+                    )
+                },
             contentPadding = PaddingValues(
-                top = 58.dp,
-                bottom = 130.dp,
-                start = 18.dp,
-                end = 18.dp
+                top = if (isCinematicFullscreen) 40.dp else 32.dp,
+                bottom = if (isCinematicFullscreen) 180.dp else 130.dp,
+                start = 12.dp,
+                end = 12.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(if (isCinematicFullscreen) 24.dp else 19.dp)
         ) {
+            if (isInstrumentalIntro && !isSelectionMode) {
+                item(key = "instrumental_intro_dots") {
+                    BreathingInstrumentalDots(
+                        accentColor = primaryTint,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp)
+                    )
+                }
+            }
+
             itemsIndexed(effectiveLyrics, key = { idx, line -> "${line.timestampMs}_$idx" }) { index, line ->
                 val isActive = index == activeIndex && !isSelectionMode
-                val isPassed = index < activeIndex && !isSelectionMode
                 val isSelected = selectedIndices.contains(index)
-
-                val textAlignment = when (displayMode) {
-                    LyricsDisplayMode.CENTER -> TextAlign.Center
-                    else -> TextAlign.Start
+                val isLinePersian = remember(line.text, isSongPersian) {
+                    isPersianStoryText(line.text) || isSongPersian
                 }
 
+                val textAlignment = when {
+                    isLinePersian -> TextAlign.Right
+                    displayMode == LyricsDisplayMode.CENTER -> TextAlign.Center
+                    else -> TextAlign.Left
+                }
+
+                val distanceFromActive = if (activeIndex >= 0) abs(index - activeIndex) else 0
+                val isManuallyBrowsing = isUserInteracting || isSelectionMode
+
+                // Apple Music style: crisp bright white for active line, soft greyish-translucent for lines above & below
                 val targetColor = when {
                     isSelected -> Color.White
-                    isSelectionMode -> Color.White.copy(alpha = 0.42f)
-                    isActive -> Color.White
-                    isPassed -> Color.White.copy(alpha = 0.55f)
-                    else -> Color.White.copy(alpha = 0.32f)
+                    isSelectionMode -> Color(0xFFD0D0DA).copy(alpha = 0.45f)
+                    isActive -> Color.White.copy(alpha = 0.98f)
+                    isManuallyBrowsing -> Color(0xFFE2E2EA).copy(alpha = 0.78f)
+                    distanceFromActive == 1 -> Color(0xFFDADAE2).copy(alpha = 0.48f)
+                    distanceFromActive == 2 -> Color(0xFFCBCBD5).copy(alpha = 0.38f)
+                    distanceFromActive == 3 -> Color(0xFFBEBEC9).copy(alpha = 0.29f)
+                    else -> Color(0xFFB2B2BE).copy(alpha = 0.21f)
                 }
 
                 val animatedColor by animateColorAsState(
                     targetValue = targetColor,
-                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                    animationSpec = tween(260, easing = FastOutSlowInEasing),
                     label = "appleMusicLyricColor"
                 )
+
+                // Discrete GPU depth-of-field blur buckets (only re-rendered when activeIndex steps — zero scroll lag!)
+                val depthBlurRadius = when {
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> 0.dp
+                    isActive || isSelected || isManuallyBrowsing -> 0.dp
+                    distanceFromActive == 1 -> 1.8.dp
+                    distanceFromActive == 2 -> 3.0.dp
+                    distanceFromActive == 3 -> 4.2.dp
+                    else -> 5.2.dp
+                }
 
                 val lineScale by animateFloatAsState(
                     targetValue = when {
                         isSelected -> 1.02f
-                        isActive -> 1.04f
-                        else -> 0.98f
+                        isActive -> 1.035f
+                        else -> 0.96f
                     },
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
-                        stiffness = Spring.StiffnessLow
-                    ),
+                    animationSpec = LiquidMotion.snappy(),
                     label = "appleMusicLyricScale"
                 )
 
-                val rowBgBrush = when {
-                    isSelected -> Brush.horizontalGradient(
+                val lineFontFamily = if (isLinePersian) StoryVazirmatnFontFamily else StoryIosSansFontFamily
+
+                val rowBgBrush = if (isSelected) {
+                    Brush.horizontalGradient(
                         listOf(
-                            primaryTint.copy(alpha = 0.34f),
-                            accentTint.copy(alpha = 0.18f),
+                            primaryTint.copy(alpha = 0.30f),
+                            accentTint.copy(alpha = 0.16f),
                             Color.White.copy(alpha = 0.06f)
                         )
                     )
-                    isActive -> Brush.horizontalGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.10f),
-                            Color.White.copy(alpha = 0.03f)
-                        )
-                    )
-                    else -> Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                } else {
+                    Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
                 }
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(
+                            if (depthBlurRadius > 0.dp) {
+                                Modifier.blur(
+                                    radius = depthBlurRadius,
+                                    edgeTreatment = BlurredEdgeTreatment.Unbounded
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
                         .graphicsLayer {
                             scaleX = lineScale
                             scaleY = lineScale
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
+                                pivotFractionX = when (textAlignment) {
+                                    TextAlign.Right -> 1f
+                                    TextAlign.Center -> 0.5f
+                                    else -> 0f
+                                },
+                                pivotFractionY = 0.5f
+                            )
                         }
                         .clip(RoundedCornerShape(14.dp))
                         .background(rowBgBrush)
@@ -574,12 +670,6 @@ fun LyricsView(
                                     brush = Brush.horizontalGradient(
                                         listOf(primaryTint.copy(alpha = 0.85f), Color.White.copy(alpha = 0.25f))
                                     ),
-                                    shape = RoundedCornerShape(14.dp)
-                                )
-                            } else if (isActive) {
-                                Modifier.border(
-                                    width = 0.8.dp,
-                                    color = Color.White.copy(alpha = 0.14f),
                                     shape = RoundedCornerShape(14.dp)
                                 )
                             } else {
@@ -606,13 +696,17 @@ fun LyricsView(
                             }
                         )
                         .padding(
-                            horizontal = if (isSelected || isActive) 14.dp else 8.dp,
-                            vertical = if (isSelected || isActive) 10.dp else 6.dp
+                            horizontal = if (isSelected) 14.dp else 6.dp,
+                            vertical = if (isSelected) 10.dp else 4.dp
                         ),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = if (textAlignment == TextAlign.Center && !isSelectionMode) Arrangement.Center else Arrangement.Start
+                    horizontalArrangement = when {
+                        isLinePersian -> Arrangement.End
+                        textAlignment == TextAlign.Center && !isSelectionMode -> Arrangement.Center
+                        else -> Arrangement.Start
+                    }
                 ) {
-                    if (isSelectionMode) {
+                    if (isSelectionMode && !isLinePersian) {
                         Box(
                             modifier = Modifier
                                 .padding(end = 12.dp)
@@ -637,22 +731,17 @@ fun LyricsView(
                                 )
                             }
                         }
-                    } else if (isActive) {
-                        Box(
-                            modifier = Modifier
-                                .padding(end = 10.dp)
-                                .width(3.5.dp)
-                                .height(24.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(primaryTint)
-                        )
                     }
 
                     Box(
-                        modifier = Modifier.weight(1f, fill = (textAlignment != TextAlign.Center || isSelectionMode)),
-                        contentAlignment = if (textAlignment == TextAlign.Center && !isSelectionMode) Alignment.Center else Alignment.CenterStart
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = when (textAlignment) {
+                            TextAlign.Right -> Alignment.CenterEnd
+                            TextAlign.Center -> Alignment.Center
+                            else -> Alignment.CenterStart
+                        }
                     ) {
-                        if (isActive && enableWordHighlight && line.words.isNotEmpty()) {
+                        if (isActive && enableWordHighlight && line.words.isNotEmpty() && !isLinePersian) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = if (textAlignment == TextAlign.Center) Arrangement.Center else Arrangement.Start,
@@ -688,114 +777,98 @@ fun LyricsView(
                                     Text(
                                         text = "${w.word} ",
                                         fontSize = (effectiveFontSize + 2f).sp,
+                                        fontFamily = lineFontFamily,
                                         fontWeight = FontWeight.ExtraBold,
                                         style = TextStyle(
                                             brush = wordBrush,
                                             shadow = Shadow(
-                                                color = primaryTint.copy(alpha = 0.55f),
+                                                color = Color.Black.copy(alpha = 0.48f),
                                                 offset = Offset(0f, 2f),
-                                                blurRadius = 14f
+                                                blurRadius = 10f
                                             )
                                         ),
-                                        lineHeight = ((effectiveFontSize + 2f) * 1.38f).sp
+                                        lineHeight = ((effectiveFontSize + 2f) * 1.40f).sp
                                     )
                                 }
                             }
                         } else {
                             Text(
                                 text = line.text,
-                                fontSize = if (isActive || isSelected) (effectiveFontSize + 1.5f).sp else effectiveFontSize.sp,
-                                fontWeight = if (isActive || isSelected) FontWeight.ExtraBold else FontWeight.Bold,
+                                modifier = Modifier.fillMaxWidth(),
+                                fontSize = if (isActive || isSelected) (effectiveFontSize + 2f).sp else effectiveFontSize.sp,
+                                fontFamily = lineFontFamily,
+                                fontWeight = if (isActive || isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
                                 color = animatedColor,
-                                textAlign = if (isSelectionMode) TextAlign.Start else textAlignment,
+                                textAlign = textAlignment,
                                 style = TextStyle(
+                                    textDirection = if (isLinePersian) TextDirection.Rtl else TextDirection.Ltr,
                                     shadow = if (isActive || isSelected) {
                                         Shadow(
-                                            color = Color.Black.copy(alpha = 0.65f),
+                                            color = Color.Black.copy(alpha = 0.55f),
                                             offset = Offset(0f, 3f),
                                             blurRadius = 12f
                                         )
                                     } else null
                                 ),
-                                lineHeight = (effectiveFontSize * 1.38f).sp
+                                lineHeight = (effectiveFontSize * if (isLinePersian) 1.55f else 1.38f).sp
                             )
+                        }
+                    }
+
+                    if (isSelectionMode && isLinePersian) {
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 12.dp)
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSelected) primaryTint else Color.White.copy(alpha = 0.10f)
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.35f),
+                                    shape = CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Top-Right Action Pill (Select Lyrics for Story, Edit, Freestyle Pad, Fullscreen)
-        Row(
+        // Single clean Expand / Collapse Fullscreen Lyrics button (all other top toolbar clutter removed)
+        Box(
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 10.dp, end = 12.dp)
-                .clip(RoundedCornerShape(50))
-                .background(Color(0xD8141722))
-                .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(50))
-                .padding(horizontal = 6.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .align(if (isSongPersian) Alignment.TopStart else Alignment.TopEnd)
+                .padding(top = 6.dp, start = 4.dp, end = 4.dp)
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.12f))
+                .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                .testTag("lyrics_fullscreen_toggle_button"),
+            contentAlignment = Alignment.Center
         ) {
             IconButton(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    isSelectionMode = !isSelectionMode
-                    if (!isSelectionMode) {
-                        selectedIndices.clear()
-                    } else if (selectedIndices.isEmpty() && activeIndex in effectiveLyrics.indices) {
-                        selectedIndices.add(activeIndex)
-                    }
+                    toggleFullscreenAction()
                 },
-                modifier = Modifier.size(28.dp)
-            ) {
-                Icon(
-                    imageVector = if (isSelectionMode) Icons.Default.Close else Icons.Default.IosShare,
-                    contentDescription = "Share Lyrics to Story",
-                    tint = if (isSelectionMode) primaryTint else Color.White.copy(alpha = 0.9f),
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-
-            IconButton(
-                onClick = onOpenEditor,
-                modifier = Modifier.size(28.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Edit,
-                    contentDescription = "Edit Lyrics",
-                    tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-
-            IconButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    isFreestylePadOpen = true
-                },
-                modifier = Modifier.size(28.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.EditNote,
-                    contentDescription = "Freestyle Pad",
-                    tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-
-            IconButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    isCinematicFullscreen = !isCinematicFullscreen
-                },
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(36.dp)
             ) {
                 Icon(
                     imageVector = if (isCinematicFullscreen) Icons.Default.CloseFullscreen else Icons.Default.Fullscreen,
-                    contentDescription = "Fullscreen Lyrics",
-                    tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(14.dp)
+                    contentDescription = if (isCinematicFullscreen) "Exit Fullscreen Lyrics" else "Fullscreen Lyrics",
+                    tint = Color.White.copy(alpha = 0.90f),
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -1366,3 +1439,57 @@ fun InteractiveStoryPreviewDialog(
         }
     }
 }
+
+@Composable
+private fun BreathingInstrumentalDots(
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val infinite = rememberInfiniteTransition(label = "instrumentalDots")
+    val dot1 by infinite.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 680, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "dot1"
+    )
+    val dot2 by infinite.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 680, delayMillis = 190, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "dot2"
+    )
+    val dot3 by infinite.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 680, delayMillis = 380, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "dot3"
+    )
+
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        listOf(dot1, dot2, dot3).forEach { pulse ->
+            Box(
+                modifier = Modifier
+                    .size((8f + pulse * 5f).dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (pulse > 0.72f) Color.White.copy(alpha = pulse)
+                        else accentColor.copy(alpha = 0.45f + pulse * 0.45f)
+                    )
+            )
+        }
+    }
+}
+

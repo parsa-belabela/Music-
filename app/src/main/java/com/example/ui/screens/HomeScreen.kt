@@ -33,11 +33,17 @@ import com.example.OnlineCacheHolder
 import com.example.OnlineMusicRepository
 import com.example.audio.AmbientPalette
 import com.example.data.model.*
+import com.example.ui.components.AppleLibraryStackIcon
+import com.example.ui.components.AppleWrappedSparkIcon
+import com.example.ui.components.LiquidGlassSpringIconButton
+import com.example.ui.components.LiveEqualizerBars
 import com.example.ui.components.TrackArtworkThumbnail
 import com.example.ui.theme.AuraSpotifyGreen
 import com.example.ui.theme.AuraSurface
 import com.example.ui.theme.AuraSurfaceElevated
+import com.example.ui.theme.GlassThickness
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.liquidGlass
 import java.util.Calendar
 import kotlinx.coroutines.launch
 
@@ -147,30 +153,20 @@ fun HomeScreen(
                     )
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
+                        LiquidGlassSpringIconButton(
                             onClick = onOpenWrapped,
-                            modifier = Modifier.size(38.dp)
+                            size = 38.dp
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.BarChart,
-                                contentDescription = "Listening Stats",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            AppleWrappedSparkIcon(tint = Color.White, size = 19.dp)
                         }
-                        IconButton(
+                        LiquidGlassSpringIconButton(
                             onClick = onOpenLibrary,
-                            modifier = Modifier.size(38.dp)
+                            size = 38.dp
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.History,
-                                contentDescription = "History & Library",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            AppleLibraryStackIcon(tint = Color.White, size = 19.dp)
                         }
                     }
                 }
@@ -462,30 +458,37 @@ private fun SpotifyQuickGridItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val accent = if (palette.isMonochrome) AuraSpotifyGreen else palette.primary
     Row(
         modifier = modifier
-            .height(56.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(AuraSurfaceElevated)
+            .height(58.dp)
+            .liquidGlass(
+                shape = RoundedCornerShape(14.dp),
+                thickness = if (isPlayingThis) GlassThickness.THICK else GlassThickness.REGULAR,
+                tintColor = if (isPlayingThis) accent else Color.White,
+                tintAlpha = if (isPlayingThis) 0.24f else 0.06f,
+                borderWidth = 0.9.dp,
+                accentColor = if (isPlayingThis) accent else Color.White.copy(alpha = 0.25f)
+            )
             .clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
     ) {
         TrackArtworkThumbnail(
             artworkUri = track.artworkUri,
-            accentColor = palette.primary,
-            size = 56.dp,
-            shape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp),
+            accentColor = accent,
+            size = 58.dp,
+            shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp),
             iconSize = 24.dp,
             title = track.title,
             artist = track.artist,
             trackId = track.id
         )
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(10.dp))
         Text(
             text = track.title,
             style = MaterialTheme.typography.bodySmall.copy(
                 fontWeight = FontWeight.Bold,
-                color = if (isPlayingThis) AuraSpotifyGreen else Color.White,
+                color = if (isPlayingThis) Color.White else Color.White.copy(alpha = 0.94f),
                 fontSize = 12.5.sp,
                 lineHeight = 15.sp
             ),
@@ -496,13 +499,12 @@ private fun SpotifyQuickGridItem(
                 .padding(end = 6.dp)
         )
         if (isPlayingThis) {
-            Icon(
-                imageVector = Icons.Default.GraphicEq,
-                contentDescription = "Playing",
-                tint = AuraSpotifyGreen,
+            LiveEqualizerBars(
+                isPlaying = true,
+                color = accent,
                 modifier = Modifier
-                    .padding(end = 8.dp)
-                    .size(16.dp)
+                    .padding(end = 10.dp)
+                    .size(width = 14.dp, height = 13.dp)
             )
         }
     }
@@ -571,12 +573,13 @@ private fun SpotifyFeaturedCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(AuraSurface)
-            .border(
-                width = 1.dp,
-                color = if (isPlaying) cardGlowColor.copy(alpha = 0.42f) else Color(0x18FFFFFF),
-                shape = RoundedCornerShape(12.dp)
+            .liquidGlass(
+                shape = RoundedCornerShape(22.dp),
+                thickness = GlassThickness.THICK,
+                tintColor = cardGlowColor,
+                tintAlpha = if (isPlaying) 0.24f else 0.14f,
+                borderWidth = 1.1.dp,
+                accentColor = cardGlowColor
             )
             .clickable {
                 if (hasActiveTrack && playbackState.currentTrack?.id == heroTrack.id) {
