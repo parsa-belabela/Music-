@@ -549,17 +549,29 @@ fun buildAuraCoverImageRequest(
     isLarge: Boolean = false,
     allowHardware: Boolean = true
 ): ImageRequest {
-    val keyId = extractTrackIdForCacheKey(trackId, coverUrl)
+    val optimizedUrl = coverUrl?.trim()?.let { raw ->
+        if (raw.startsWith("http://") || raw.startsWith("https://") || raw.startsWith("/cover") || raw.startsWith("/artist-cover") || raw.startsWith("/img")) {
+            if (isLarge) {
+                OnlineMusicRepository.normalizeWorkerBigImageUrl(raw).ifBlank { raw }
+            } else {
+                OnlineMusicRepository.normalizeWorkerSmallImageUrl(raw).ifBlank { raw }
+            }
+        } else {
+            raw
+        }
+    }
+    val keyId = extractTrackIdForCacheKey(trackId, optimizedUrl)
     val cacheKey = "cover_${keyId}_${isLarge}"
     return ImageRequest.Builder(context)
-        .data(coverUrl)
+        .data(optimizedUrl)
+        .addHeader("Accept", "image/webp,image/avif,image/*;q=0.8")
         .diskCacheKey(cacheKey)
         .memoryCacheKey(cacheKey)
         .memoryCachePolicy(CachePolicy.ENABLED)
         .diskCachePolicy(CachePolicy.ENABLED)
         .apply {
             if (isLarge) {
-                size(1000, 1000)
+                size(900, 900)
                 precision(Precision.INEXACT)
                 bitmapConfig(Bitmap.Config.ARGB_8888)
                 allowRgb565(false)
@@ -1613,6 +1625,15 @@ object OnlineMusicRepository {
         }
     }
 
+    private fun appendWebpFormatIfWorker(url: String): String {
+        if (url.isBlank()) return url
+        val isWorkerImg = (url.contains("workers.dev", ignoreCase = true) || url.startsWith(BASE_URL)) &&
+            (url.contains("/cover") || url.contains("/artist-cover") || url.contains("/img"))
+        if (!isWorkerImg || url.contains("format=", ignoreCase = true)) return url
+        val sep = if (url.contains("?")) "&" else "?"
+        return "$url${sep}format=webp"
+    }
+
     fun normalizeWorkerImageUrl(rawUrl: String): String = normalizeWorkerBigImageUrl(rawUrl)
 
     fun normalizeWorkerBigImageUrl(rawUrl: String): String {
@@ -1631,11 +1652,12 @@ object OnlineMusicRepository {
             .replace("size=small", "size=large")
             .replace("size=thumb", "size=large")
             .replace("size=medium", "size=large")
-        return if (upgraded.contains("/cover?id=") && !upgraded.contains("size=")) {
+        val sized = if (upgraded.contains("/cover?id=") && !upgraded.contains("size=")) {
             "$upgraded&size=large"
         } else {
             upgraded
         }
+        return appendWebpFormatIfWorker(sized)
     }
 
     fun normalizeWorkerSmallImageUrl(rawUrl: String): String {
@@ -1654,11 +1676,12 @@ object OnlineMusicRepository {
             .replace("size=large", "size=small")
             .replace("size=xl", "size=small")
             .replace("size=big", "size=small")
-        return if (downsized.contains("/cover?id=") && !downsized.contains("size=")) {
+        val sized = if (downsized.contains("/cover?id=") && !downsized.contains("size=")) {
             "$downsized&size=small"
         } else {
             downsized
         }
+        return appendWebpFormatIfWorker(sized)
     }
 
     fun registerTrackUrls(
@@ -1893,7 +1916,11 @@ object OnlineMusicRepository {
             resolvedUrl.hashCode().toUInt().toString(16)
         }
         val tierPrefix = if (isSmall) "tg_cover_sm_" else "tg_cover_hd_"
-        return File(dir, "$tierPrefix$safeKey.jpg")
+        val webpFile = File(dir, "$tierPrefix$safeKey.webp")
+        if (webpFile.exists() && webpFile.length() > 512L) return webpFile
+        val legacyJpg = File(dir, "$tierPrefix$safeKey.jpg")
+        if (legacyJpg.exists() && legacyJpg.length() > 512L) return legacyJpg
+        return webpFile
     }
 
     private fun decodeDownsampledCoverBytes(bytes: ByteArray, maxDim: Int = 1000): Bitmap? {
@@ -2946,7 +2973,7 @@ object OnlineMusicRepository {
                 val req = okhttp3.Request.Builder()
                     .url(resolvedUrl)
                     .header("User-Agent", com.example.network.CloudflareNetworkStack.BROWSER_USER_AGENT)
-                    .header("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
+                    .header("Accept", "image/webp,image/avif,image/*;q=0.8")
                     .get()
                     .build()
                 com.example.network.CloudflareNetworkStack.imageClient.newCall(req).execute().use { resp ->
@@ -2954,15 +2981,34 @@ object OnlineMusicRepository {
                     if (resp.isSuccessful) {
                         val bytes = resp.body?.bytes()
                         if (bytes != null && bytes.size > 512) {
-                            val bitmap = decodeDownsampledCoverBytes(bytes)
+                            val bitmap = decodeDownsampledCoverBytes(bytes, maxDim = 900)
                             if (bitmap != null) {
                                 imageMemoryCache.put(resolvedUrl, bitmap)
                                 imageMemoryCache.put(url, bitmap)
                                 if (diskCoverFile != null) {
                                     try {
+                                        val isAlreadyWebp = bytes.size >= 12 &&
+                                            bytes[0] == 'R'.code.toByte() &&
+                                            bytes[1] == 'I'.code.toByte() &&
+                                            bytes[2] == 'F'.code.toByte() &&
+                                            bytes[3] == 'F'.code.toByte() &&
+                                            bytes[8] == 'W'.code.toByte() &&
+                                            bytes[9] == 'E'.code.toByte() &&
+                                            bytes[10] == 'B'.code.toByte() &&
+                                            bytes[11] == 'P'.code.toByte()
+                                        val webpFormat = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                                            Bitmap.CompressFormat.WEBP_LOSSY
+                                        } else {
+                                            @Suppress("DEPRECATION")
+                                            Bitmap.CompressFormat.WEBP
+                                        }
                                         val tmp = File(diskCoverFile.parentFile, "${diskCoverFile.name}.tmp")
                                         FileOutputStream(tmp).use { out ->
-                                            out.write(bytes)
+                                            if (isAlreadyWebp) {
+                                                out.write(bytes)
+                                            } else {
+                                                bitmap.compress(webpFormat, 84, out)
+                                            }
                                         }
                                         if (tmp.exists() && tmp.length() > 512L) {
                                             if (diskCoverFile.exists()) diskCoverFile.delete()

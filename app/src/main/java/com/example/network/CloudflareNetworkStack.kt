@@ -224,6 +224,7 @@ object CloudflareNetworkStack {
 
     /**
      * Shared OkHttpClient for Coil cover & artist image loading.
+     * Negotiates WebP over the wire for minimal bandwidth with crisp visual quality.
      */
     val imageClient: OkHttpClient by lazy {
         val dispatcher = Dispatcher().apply {
@@ -240,6 +241,17 @@ object CloudflareNetworkStack {
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
+            .addInterceptor { chain ->
+                val original = chain.request()
+                val reqBuilder = original.newBuilder()
+                if (original.header("Accept").isNullOrBlank()) {
+                    reqBuilder.header("Accept", "image/webp,image/avif,image/*;q=0.8")
+                }
+                if (original.header("User-Agent").isNullOrBlank()) {
+                    reqBuilder.header("User-Agent", BROWSER_USER_AGENT)
+                }
+                chain.proceed(reqBuilder.build())
+            }
             .build()
     }
 

@@ -398,6 +398,7 @@ class AudioEngine(private val context: Context) {
                 if (!usingExoPlayer) return
                 when (playbackState) {
                     Player.STATE_BUFFERING -> {
+                        stopProgressTracker()
                         if (_isPlayWhenReady.value) {
                             _status.value = PlayerStatus.BUFFERING
                         }
@@ -414,12 +415,19 @@ class AudioEngine(private val context: Context) {
                             initAudioEffects(sid, startSilentForFade = false)
                         }
                         applyVolume()
+                        val realPos = player.currentPosition.coerceAtLeast(0L)
+                        val safeMax = _duration.value.coerceAtLeast(realPos)
+                        _currentPosition.value = realPos.coerceIn(0L, safeMax)
                         if (_isPlayWhenReady.value) {
                             if (!player.isPlaying) {
                                 player.play()
                             }
-                            _status.value = PlayerStatus.PLAYING
-                            startProgressTracker()
+                            if (player.isPlaying) {
+                                _status.value = PlayerStatus.PLAYING
+                                startProgressTracker()
+                            } else {
+                                _status.value = PlayerStatus.BUFFERING
+                            }
                         } else {
                             _status.value = PlayerStatus.PAUSED
                             stopProgressTracker()
@@ -439,7 +447,9 @@ class AudioEngine(private val context: Context) {
                             onTrackCompleted?.invoke()
                         }
                     }
-                    Player.STATE_IDLE -> {}
+                    Player.STATE_IDLE -> {
+                        stopProgressTracker()
+                    }
                 }
             }
 
@@ -449,13 +459,20 @@ class AudioEngine(private val context: Context) {
                 if (d > 1000L && d != androidx.media3.common.C.TIME_UNSET) {
                     _duration.value = d
                 }
-                if (isPlaying) {
+                if (isPlaying && player.playbackState == Player.STATE_READY) {
                     isPlayerPrepared = true
+                    val realPos = player.currentPosition.coerceAtLeast(0L)
+                    val safeMax = _duration.value.coerceAtLeast(realPos)
+                    _currentPosition.value = realPos.coerceIn(0L, safeMax)
                     _status.value = PlayerStatus.PLAYING
                     startProgressTracker()
-                } else if (player.playbackState == Player.STATE_READY && !_isPlayWhenReady.value) {
-                    _status.value = PlayerStatus.PAUSED
+                } else {
                     stopProgressTracker()
+                    if (player.playbackState == Player.STATE_BUFFERING && _isPlayWhenReady.value) {
+                        _status.value = PlayerStatus.BUFFERING
+                    } else if (player.playbackState == Player.STATE_READY && !_isPlayWhenReady.value) {
+                        _status.value = PlayerStatus.PAUSED
+                    }
                 }
             }
 
@@ -672,6 +689,7 @@ class AudioEngine(private val context: Context) {
 
     private fun playTrackInternalKeepRetry(track: Track, startPositionMs: Long = 0L, autoPlay: Boolean = true) {
         val currentTransitionId = transitionId.incrementAndGet()
+        stopProgressTracker()
         currentActiveTrack = track
         _isPlayWhenReady.value = autoPlay
         isPlayerPrepared = false
@@ -697,7 +715,7 @@ class AudioEngine(private val context: Context) {
         }
 
         _status.value = if (autoPlay) PlayerStatus.BUFFERING else PlayerStatus.PAUSED
-        _currentPosition.value = startPositionMs
+        _currentPosition.value = startPositionMs.coerceAtLeast(0L)
         _duration.value = track.durationMs.coerceAtLeast(1L)
         _loopStartMs.value = null
         _loopEndMs.value = null
@@ -1483,7 +1501,12 @@ class AudioEngine(private val context: Context) {
             while (isActive) {
                 if (usingExoPlayer) {
                     val exo = exoPlayer
-                    if (exo != null && _isPlayWhenReady.value) {
+                    if (exo != null &&
+                        isPlayerPrepared &&
+                        _isPlayWhenReady.value &&
+                        exo.playbackState == Player.STATE_READY &&
+                        exo.isPlaying
+                    ) {
                         try {
                             val nowMs = System.currentTimeMillis()
                             val inSeekWindow = isSeekingInProgress && (nowMs - lastSeekTimestamp < 380L)

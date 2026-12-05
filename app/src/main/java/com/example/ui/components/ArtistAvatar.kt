@@ -150,9 +150,32 @@ object ArtistAvatarDiskCache {
         return dir
     }
 
+    private fun appendWebpFormatIfWorker(url: String): String {
+        if (url.isBlank()) return url
+        val isWorkerImage = (url.contains("workers.dev", ignoreCase = true) || url.startsWith(WORKER_BASE)) &&
+            (url.contains("/artist-cover") || url.contains("/cover") || url.contains("/img"))
+        if (!isWorkerImage || url.contains("format=", ignoreCase = true)) return url
+        val sep = if (url.contains("?")) "&" else "?"
+        return "$url${sep}format=webp"
+    }
+
+    private fun webpCompressFormat(): Bitmap.CompressFormat {
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            @Suppress("DEPRECATION")
+            Bitmap.CompressFormat.WEBP
+        }
+    }
+
     fun getPrivateAvatarFile(context: Context, artistName: String): File {
         val key = normalizeArtistKey(artistName)
-        return File(getPrivateCacheDir(context), "avatar_${key}.jpg")
+        val dir = getPrivateCacheDir(context)
+        val webpFile = File(dir, "avatar_${key}.webp")
+        if (webpFile.exists() && webpFile.length() > 512L) return webpFile
+        val legacyJpg = File(dir, "avatar_${key}.jpg")
+        if (legacyJpg.exists() && legacyJpg.length() > 512L) return legacyJpg
+        return webpFile
     }
 
     fun getMemoryCachedBitmap(artistName: String): Bitmap? {
@@ -166,29 +189,30 @@ object ArtistAvatarDiskCache {
         val cleanLower = artistName.trim().lowercase()
         if (cleanLower.isBlank() || ambiguousForeignNamesakes.contains(cleanLower)) return ""
 
-        disambiguatedWorkerArtistUrls[cleanLower]?.let { return it }
+        disambiguatedWorkerArtistUrls[cleanLower]?.let { return appendWebpFormatIfWorker(it) }
 
         val trimmed = candidateUrl.trim()
         if (trimmed.isNotBlank()) {
             // اگر لینک مستقیم به deezer/dzcdn بود (که بدون فیلترشکن باز نمی‌شود)، آن را به لینک کلادفلر تبدیل کن
             if (trimmed.contains("dzcdn.net") || trimmed.contains("deezer.com")) {
                 val encoded = try { URLEncoder.encode(artistName.trim(), "UTF-8") } catch (_: Exception) { artistName.trim() }
-                return "$WORKER_BASE/artist-cover?name=$encoded"
+                return "$WORKER_BASE/artist-cover?name=$encoded&format=webp"
             }
-            return when {
+            val resolved = when {
                 trimmed.startsWith("http://") || trimmed.startsWith("https://") ->
                     trimmed.replace(WORKER_HOST_REGEX, WORKER_BASE)
                         .replace("size=small", "size=large")
                         .replace("size=thumb", "size=large")
                         .replace("size=medium", "size=large")
-                trimmed.startsWith("file://") || trimmed.startsWith("content://") || trimmed.startsWith("/data/") || trimmed.startsWith("/storage/") -> trimmed
+                trimmed.startsWith("file://") || trimmed.startsWith("content://") || trimmed.startsWith("/data/") || trimmed.startsWith("/storage/") -> return trimmed
                 trimmed.startsWith("/") -> "$WORKER_BASE$trimmed"
                 else -> "$WORKER_BASE/$trimmed"
             }
+            return appendWebpFormatIfWorker(resolved)
         }
 
         val encoded = try { URLEncoder.encode(artistName.trim(), "UTF-8") } catch (_: Exception) { artistName.trim() }
-        return "$WORKER_BASE/artist-cover?name=$encoded&size=large"
+        return "$WORKER_BASE/artist-cover?name=$encoded&size=large&format=webp"
     }
 
     fun getSavedArtistUrl(context: Context, artistName: String): String {
@@ -313,47 +337,56 @@ object ArtistAvatarDiskCache {
                     return@withPermit null
                 }
 
-                var conn: HttpURLConnection? = null
                 try {
-                    conn = (URL(effectiveUrl).openConnection() as HttpURLConnection).apply {
-                        instanceFollowRedirects = true
-                        connectTimeout = 8000
-                        readTimeout = 8000
-                        doInput = true
-                        setRequestProperty("User-Agent", "Mozilla/5.0")
-                    }
-                    conn.connect()
-                    val code = conn.responseCode
-                    if (code in 200..299) {
-                        val bytes = conn.inputStream.use { it.readBytes() }
-                        if (bytes.size > 512) {
-                            val decoded = decodeDownsampledBitmap(bytes)
-                            if (decoded != null) {
-                                memoryCache.put(key, decoded)
-                                saveArtistUrl(context, artistName, effectiveUrl)
-                                try {
-                                    val tempFile = File(localFile.parentFile, "${localFile.name}.tmp")
-                                    FileOutputStream(tempFile).use { out ->
-                                        out.write(bytes)
-                                    }
-                                    if (tempFile.exists() && tempFile.length() > 512L) {
-                                        if (localFile.exists()) localFile.delete()
-                                        tempFile.renameTo(localFile)
-                                    } else {
-                                        tempFile.delete()
-                                    }
-                                } catch (_: Exception) {}
-                                return@withPermit decoded
+                    val req = okhttp3.Request.Builder()
+                        .url(effectiveUrl)
+                        .header("User-Agent", com.example.network.CloudflareNetworkStack.BROWSER_USER_AGENT)
+                        .header("Accept", "image/webp,image/avif,image/*;q=0.8")
+                        .get()
+                        .build()
+                    com.example.network.CloudflareNetworkStack.imageClient.newCall(req).execute().use { resp ->
+                        val code = resp.code
+                        if (resp.isSuccessful) {
+                            val bytes = resp.body?.bytes()
+                            if (bytes != null && bytes.size > 512) {
+                                val decoded = decodeDownsampledBitmap(bytes, maxDim = 640)
+                                if (decoded != null) {
+                                    memoryCache.put(key, decoded)
+                                    saveArtistUrl(context, artistName, effectiveUrl)
+                                    try {
+                                        val webpTarget = File(getPrivateCacheDir(context), "avatar_${key}.webp")
+                                        val tempFile = File(webpTarget.parentFile, "${webpTarget.name}.tmp")
+                                        val isAlreadyWebp = bytes.size >= 12 &&
+                                            bytes[0] == 'R'.code.toByte() &&
+                                            bytes[1] == 'I'.code.toByte() &&
+                                            bytes[2] == 'F'.code.toByte() &&
+                                            bytes[3] == 'F'.code.toByte() &&
+                                            bytes[8] == 'W'.code.toByte() &&
+                                            bytes[9] == 'E'.code.toByte() &&
+                                            bytes[10] == 'B'.code.toByte() &&
+                                            bytes[11] == 'P'.code.toByte()
+                                        FileOutputStream(tempFile).use { out ->
+                                            if (isAlreadyWebp) {
+                                                out.write(bytes)
+                                            } else {
+                                                decoded.compress(webpCompressFormat(), 82, out)
+                                            }
+                                        }
+                                        if (tempFile.exists() && tempFile.length() > 512L) {
+                                            if (webpTarget.exists()) webpTarget.delete()
+                                            tempFile.renameTo(webpTarget)
+                                        } else {
+                                            tempFile.delete()
+                                        }
+                                    } catch (_: Exception) {}
+                                    return@withPermit decoded
+                                }
                             }
+                        } else if (code in 400..499) {
+                            failedUrls.add(effectiveUrl)
                         }
-                    } else if (code in 400..499) {
-                        failedUrls.add(effectiveUrl)
                     }
                 } catch (_: Throwable) {
-                } finally {
-                    try {
-                        conn?.disconnect()
-                    } catch (_: Exception) {}
                 }
             }
             null

@@ -26,6 +26,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -61,10 +62,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -217,19 +220,24 @@ fun LyricsView(
     }
 
     val activeIndex = remember(effectiveLyrics, liveClockMs) {
-        if (effectiveLyrics.isEmpty()) -1
-        else effectiveLyrics.indexOfLast { it.timestampMs <= liveClockMs }.coerceAtLeast(0)
+        when {
+            effectiveLyrics.isEmpty() -> -1
+            effectiveLyrics.first().timestampMs > 1500L && liveClockMs < effectiveLyrics.first().timestampMs -> -1
+            else -> effectiveLyrics.indexOfLast { it.timestampMs <= liveClockMs }.coerceAtLeast(0)
+        }
     }
 
+    // Track ONLY genuine user finger drags — NEVER programmatic animateScrollToItem()!
+    val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
     var isUserInteracting by remember { mutableStateOf(false) }
     var lastUserInteractionTime by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
+    LaunchedEffect(isUserDragging) {
+        if (isUserDragging) {
             isUserInteracting = true
             lastUserInteractionTime = System.currentTimeMillis()
         } else if (isUserInteracting) {
-            delay(3200L)
+            delay(2200L)
             isUserInteracting = false
         }
     }
@@ -238,10 +246,9 @@ fun LyricsView(
         if (isSelectionMode) return@LaunchedEffect
         if (activeIndex in effectiveLyrics.indices) {
             val now = System.currentTimeMillis()
-            if (isUserInteracting && (now - lastUserInteractionTime < 4000L)) {
+            if (isUserDragging || (isUserInteracting && (now - lastUserInteractionTime < 2600L))) {
                 return@LaunchedEffect
             }
-            isUserInteracting = false
             try {
                 listState.animateScrollToItem(
                     index = (activeIndex - 1).coerceAtLeast(0),
@@ -581,36 +588,43 @@ fun LyricsView(
                     else -> TextAlign.Left
                 }
 
-                val distanceFromActive = if (activeIndex >= 0) abs(index - activeIndex) else 0
-                val isManuallyBrowsing = isUserInteracting || isSelectionMode
+                val distanceFromActive = if (activeIndex >= 0) abs(index - activeIndex) else (index + 1)
+                val isManuallyBrowsing = isUserDragging || isUserInteracting || isSelectionMode
+                val density = LocalDensity.current
 
                 // Apple Music style: crisp bright white for active line, soft greyish-translucent for lines above & below
                 val targetColor = when {
                     isSelected -> Color.White
                     isSelectionMode -> Color(0xFFD0D0DA).copy(alpha = 0.45f)
-                    isActive -> Color.White.copy(alpha = 0.98f)
-                    isManuallyBrowsing -> Color(0xFFE2E2EA).copy(alpha = 0.78f)
-                    distanceFromActive == 1 -> Color(0xFFDADAE2).copy(alpha = 0.48f)
-                    distanceFromActive == 2 -> Color(0xFFCBCBD5).copy(alpha = 0.38f)
-                    distanceFromActive == 3 -> Color(0xFFBEBEC9).copy(alpha = 0.29f)
-                    else -> Color(0xFFB2B2BE).copy(alpha = 0.21f)
+                    isActive -> Color.White.copy(alpha = 0.99f)
+                    isManuallyBrowsing -> Color(0xFFE2E2EA).copy(alpha = 0.80f)
+                    distanceFromActive == 1 -> Color(0xFFDADAE4).copy(alpha = 0.48f)
+                    distanceFromActive == 2 -> Color(0xFFCBCBD6).copy(alpha = 0.37f)
+                    distanceFromActive == 3 -> Color(0xFFBEBECB).copy(alpha = 0.27f)
+                    else -> Color(0xFFB2B2C0).copy(alpha = 0.19f)
                 }
 
                 val animatedColor by animateColorAsState(
                     targetValue = targetColor,
-                    animationSpec = tween(260, easing = FastOutSlowInEasing),
+                    animationSpec = tween(340, easing = FastOutSlowInEasing),
                     label = "appleMusicLyricColor"
                 )
 
-                // Discrete GPU depth-of-field blur buckets (only re-rendered when activeIndex steps — zero scroll lag!)
-                val depthBlurRadius = when {
-                    Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> 0.dp
-                    isActive || isSelected || isManuallyBrowsing -> 0.dp
-                    distanceFromActive == 1 -> 1.8.dp
-                    distanceFromActive == 2 -> 3.0.dp
-                    distanceFromActive == 3 -> 4.2.dp
-                    else -> 5.2.dp
+                // Continuous silky GPU depth-of-field blur: far lines strongly blurred, gliding smoothly to 0 on active line
+                val targetBlurDp = when {
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> 0f
+                    isActive || isSelected || isManuallyBrowsing -> 0f
+                    distanceFromActive == 1 -> 1.8f
+                    distanceFromActive == 2 -> 3.1f
+                    distanceFromActive == 3 -> 4.3f
+                    else -> 5.6f
                 }
+                val targetBlurPx = with(density) { targetBlurDp.dp.toPx() }
+                val animatedBlurPx by animateFloatAsState(
+                    targetValue = targetBlurPx,
+                    animationSpec = tween(360, easing = FastOutSlowInEasing),
+                    label = "appleMusicLyricBlurPx"
+                )
 
                 val lineScale by animateFloatAsState(
                     targetValue = when {
@@ -639,16 +653,6 @@ fun LyricsView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(
-                            if (depthBlurRadius > 0.dp) {
-                                Modifier.blur(
-                                    radius = depthBlurRadius,
-                                    edgeTreatment = BlurredEdgeTreatment.Unbounded
-                                )
-                            } else {
-                                Modifier
-                            }
-                        )
                         .graphicsLayer {
                             scaleX = lineScale
                             scaleY = lineScale
@@ -660,6 +664,17 @@ fun LyricsView(
                                 },
                                 pivotFractionY = 0.5f
                             )
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                renderEffect = if (animatedBlurPx >= 0.75f) {
+                                    android.graphics.RenderEffect.createBlurEffect(
+                                        animatedBlurPx,
+                                        animatedBlurPx,
+                                        android.graphics.Shader.TileMode.DECAL
+                                    ).asComposeRenderEffect()
+                                } else {
+                                    null
+                                }
+                            }
                         }
                         .clip(RoundedCornerShape(14.dp))
                         .background(rowBgBrush)

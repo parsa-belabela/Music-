@@ -855,7 +855,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             artist = track.artist,
             album = track.album,
             artworkUri = track.artworkUri,
-            isPlaying = true,
+            isPlaying = audioEngine.status.value == PlayerStatus.PLAYING,
             durationMs = track.durationMs,
             positionMs = startPositionMs
         )
