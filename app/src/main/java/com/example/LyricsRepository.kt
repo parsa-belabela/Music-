@@ -16,11 +16,43 @@ data class LyricLine(
 
 object LyricsRepository {
 
-    // دریافت متن کامل و هماهنگ آهنگ از LRCLIB (با تایم‌اوت کوتاه و بدون مسدودسازی پخش صوتی)
+    private fun fetchJsonWithWorkerFallback(rawUrl: String): String {
+        val directClient = com.example.network.CloudflareNetworkStack.auxiliaryClient
+        try {
+            val directReq = okhttp3.Request.Builder()
+                .url(rawUrl)
+                .header("User-Agent", "AuraMusicPlayer/2.0 (https://lrclib.net)")
+                .get()
+                .build()
+            directClient.newCall(directReq).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val text = resp.body?.string().orEmpty()
+                    if (text.isNotBlank()) return text
+                }
+            }
+        } catch (_: Exception) {}
+
+        // Fallback via Cloudflare Worker /proxy when direct connection is filtered without VPN
+        return try {
+            val proxied = com.example.network.CloudflareNetworkStack.toProxiedUrl(rawUrl)
+            val proxyReq = okhttp3.Request.Builder()
+                .url(proxied)
+                .header("User-Agent", com.example.network.CloudflareNetworkStack.BROWSER_USER_AGENT)
+                .header("Accept", "application/json")
+                .get()
+                .build()
+            com.example.network.CloudflareNetworkStack.apiClient.newCall(proxyReq).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+            }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    // دریافت متن کامل و هماهنگ آهنگ از LRCLIB (با تایم‌اوت کوتاه و فالبک پروکسی کلادفلر بدون فیلترشکن)
     suspend fun fetchLyrics(artist: String, trackName: String, durationSec: Int): List<LyricLine> = withContext(Dispatchers.IO) {
         val lyricsList = mutableListOf<LyricLine>()
         try {
-            val client = com.example.network.CloudflareNetworkStack.auxiliaryClient
             val cleanArtist = artist.substringBefore(" feat").substringBefore(" ft.").substringBefore(",").trim().ifBlank { artist.trim() }
             val cleanTrack = trackName.substringBefore("(").substringBefore("-").trim().ifBlank { trackName.trim() }
 
@@ -29,29 +61,20 @@ object LyricsRepository {
             val urlStr = "https://lrclib.net/api/get?artist_name=$encodedArtist&track_name=$encodedTrack&duration=$durationSec"
 
             try {
-                val req = okhttp3.Request.Builder()
-                    .url(urlStr)
-                    .header("User-Agent", "AuraMusicPlayer/2.0 (https://lrclib.net)")
-                    .get()
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val responseText = resp.body?.string().orEmpty()
-                        if (responseText.isNotBlank()) {
-                            val json = JSONObject(responseText)
-                            val syncedLyrics = json.optString("syncedLyrics", "")
-                            if (syncedLyrics.isNotBlank() && syncedLyrics != "null") {
-                                val parsed = parseSyncedLyrics(syncedLyrics)
-                                if (parsed.isNotEmpty()) return@withContext parsed
-                            }
-                            val plainLyrics = json.optString("plainLyrics", "")
-                            if (plainLyrics.isNotBlank() && plainLyrics != "null") {
-                                plainLyrics.lines().forEach { line ->
-                                    if (line.isNotBlank()) lyricsList.add(LyricLine(0L, line.trim()))
-                                }
-                                if (lyricsList.isNotEmpty()) return@withContext lyricsList
-                            }
+                val responseText = fetchJsonWithWorkerFallback(urlStr)
+                if (responseText.isNotBlank()) {
+                    val json = JSONObject(responseText)
+                    val syncedLyrics = json.optString("syncedLyrics", "")
+                    if (syncedLyrics.isNotBlank() && syncedLyrics != "null") {
+                        val parsed = parseSyncedLyrics(syncedLyrics)
+                        if (parsed.isNotEmpty()) return@withContext parsed
+                    }
+                    val plainLyrics = json.optString("plainLyrics", "")
+                    if (plainLyrics.isNotBlank() && plainLyrics != "null") {
+                        plainLyrics.lines().forEach { line ->
+                            if (line.isNotBlank()) lyricsList.add(LyricLine(0L, line.trim()))
                         }
+                        if (lyricsList.isNotEmpty()) return@withContext lyricsList
                     }
                 }
             } catch (_: Exception) {}
@@ -63,34 +86,25 @@ object LyricsRepository {
 
             for (searchUrl in searchUrls) {
                 try {
-                    val req = okhttp3.Request.Builder()
-                        .url(searchUrl)
-                        .header("User-Agent", "AuraMusicPlayer/2.0 (https://lrclib.net)")
-                        .get()
-                        .build()
-                    client.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) {
-                            val searchRes = resp.body?.string().orEmpty()
-                            if (searchRes.isNotBlank()) {
-                                val arr = JSONArray(searchRes)
-                                for (i in 0 until arr.length()) {
-                                    val itemObj = arr.optJSONObject(i) ?: continue
-                                    val synced = itemObj.optString("syncedLyrics", "")
-                                    if (synced.isNotBlank() && synced != "null") {
-                                        val parsed = parseSyncedLyrics(synced)
-                                        if (parsed.isNotEmpty()) return@withContext parsed
-                                    }
+                    val searchRes = fetchJsonWithWorkerFallback(searchUrl)
+                    if (searchRes.isNotBlank()) {
+                        val arr = JSONArray(searchRes)
+                        for (i in 0 until arr.length()) {
+                            val itemObj = arr.optJSONObject(i) ?: continue
+                            val synced = itemObj.optString("syncedLyrics", "")
+                            if (synced.isNotBlank() && synced != "null") {
+                                val parsed = parseSyncedLyrics(synced)
+                                if (parsed.isNotEmpty()) return@withContext parsed
+                            }
+                        }
+                        for (i in 0 until arr.length()) {
+                            val itemObj = arr.optJSONObject(i) ?: continue
+                            val plain = itemObj.optString("plainLyrics", "")
+                            if (plain.isNotBlank() && plain != "null") {
+                                plain.lines().forEach { line ->
+                                    if (line.isNotBlank()) lyricsList.add(LyricLine(0L, line.trim()))
                                 }
-                                for (i in 0 until arr.length()) {
-                                    val itemObj = arr.optJSONObject(i) ?: continue
-                                    val plain = itemObj.optString("plainLyrics", "")
-                                    if (plain.isNotBlank() && plain != "null") {
-                                        plain.lines().forEach { line ->
-                                            if (line.isNotBlank()) lyricsList.add(LyricLine(0L, line.trim()))
-                                        }
-                                        if (lyricsList.isNotEmpty()) return@withContext lyricsList
-                                    }
-                                }
+                                if (lyricsList.isNotEmpty()) return@withContext lyricsList
                             }
                         }
                     }

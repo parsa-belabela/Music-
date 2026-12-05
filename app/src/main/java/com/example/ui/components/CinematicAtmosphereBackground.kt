@@ -10,6 +10,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import com.example.audio.AmbientPalette
 import com.example.audio.AudioAnalysisData
@@ -86,7 +88,13 @@ fun CinematicAtmosphereBackground(
         label = "npPulseScale"
     )
 
-    Canvas(modifier = modifier.fillMaxSize()) {
+    Canvas(
+        modifier = modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
+    ) {
         val w = size.width
         val h = size.height
         val minDim = size.minDimension.coerceAtLeast(1f)

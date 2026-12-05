@@ -150,13 +150,19 @@ object ArtistAvatarDiskCache {
         return dir
     }
 
-    private fun appendWebpFormatIfWorker(url: String): String {
+    private fun appendWebpFormatIfWorker(url: String, widthPx: Int = 300): String {
         if (url.isBlank()) return url
-        val isWorkerImage = (url.contains("workers.dev", ignoreCase = true) || url.startsWith(WORKER_BASE)) &&
-            (url.contains("/artist-cover") || url.contains("/cover") || url.contains("/img"))
-        if (!isWorkerImage || url.contains("format=", ignoreCase = true)) return url
-        val sep = if (url.contains("?")) "&" else "?"
-        return "$url${sep}format=webp"
+        if (url.startsWith("file://") || url.startsWith("content://") ||
+            url.startsWith("/data/") || url.startsWith("/storage/") || url.startsWith("/sdcard/")
+        ) {
+            return url
+        }
+        return com.example.network.CloudflareNetworkStack.toProxiedUrl(
+            rawUrl = url,
+            formatWebp = true,
+            quality = 82,
+            widthPx = widthPx
+        )
     }
 
     private fun webpCompressFormat(): Bitmap.CompressFormat {
@@ -189,30 +195,41 @@ object ArtistAvatarDiskCache {
         val cleanLower = artistName.trim().lowercase()
         if (cleanLower.isBlank() || ambiguousForeignNamesakes.contains(cleanLower)) return ""
 
-        disambiguatedWorkerArtistUrls[cleanLower]?.let { return appendWebpFormatIfWorker(it) }
+        disambiguatedWorkerArtistUrls[cleanLower]?.let { return appendWebpFormatIfWorker(it, widthPx = 300) }
 
         val trimmed = candidateUrl.trim()
         if (trimmed.isNotBlank()) {
-            // اگر لینک مستقیم به deezer/dzcdn بود (که بدون فیلترشکن باز نمی‌شود)، آن را به لینک کلادفلر تبدیل کن
+            // اگر لینک مستقیم به سرویس‌های فیلترشده بود، از طریق ورکر کلادفلر پروکسی یا جایگزین کن
             if (trimmed.contains("dzcdn.net") || trimmed.contains("deezer.com")) {
                 val encoded = try { URLEncoder.encode(artistName.trim(), "UTF-8") } catch (_: Exception) { artistName.trim() }
-                return "$WORKER_BASE/artist-cover?name=$encoded&format=webp"
+                return "$WORKER_BASE/artist-cover?name=$encoded&format=webp&q=82&w=300"
+            }
+            if (trimmed.startsWith("file://") || trimmed.startsWith("content://") ||
+                trimmed.startsWith("/data/") || trimmed.startsWith("/storage/") || trimmed.startsWith("/sdcard/")
+            ) {
+                return trimmed
             }
             val resolved = when {
-                trimmed.startsWith("http://") || trimmed.startsWith("https://") ->
-                    trimmed.replace(WORKER_HOST_REGEX, WORKER_BASE)
+                trimmed.startsWith("http://") || trimmed.startsWith("https://") -> {
+                    val normalizedWorker = trimmed.replace(WORKER_HOST_REGEX, WORKER_BASE)
                         .replace("size=small", "size=large")
                         .replace("size=thumb", "size=large")
                         .replace("size=medium", "size=large")
-                trimmed.startsWith("file://") || trimmed.startsWith("content://") || trimmed.startsWith("/data/") || trimmed.startsWith("/storage/") -> return trimmed
+                    com.example.network.CloudflareNetworkStack.toProxiedUrl(
+                        rawUrl = normalizedWorker,
+                        formatWebp = true,
+                        quality = 82,
+                        widthPx = 300
+                    )
+                }
                 trimmed.startsWith("/") -> "$WORKER_BASE$trimmed"
                 else -> "$WORKER_BASE/$trimmed"
             }
-            return appendWebpFormatIfWorker(resolved)
+            return appendWebpFormatIfWorker(resolved, widthPx = 300)
         }
 
         val encoded = try { URLEncoder.encode(artistName.trim(), "UTF-8") } catch (_: Exception) { artistName.trim() }
-        return "$WORKER_BASE/artist-cover?name=$encoded&size=large&format=webp"
+        return "$WORKER_BASE/artist-cover?name=$encoded&size=large&format=webp&q=82&w=300"
     }
 
     fun getSavedArtistUrl(context: Context, artistName: String): String {

@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.util.Size
 import androidx.collection.LruCache
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.example.data.model.AppSettings
@@ -17,6 +18,7 @@ import com.example.ui.components.GenerativeArtworkTheme
 import java.io.File
 import kotlin.math.sqrt
 
+@Immutable
 data class AmbientPalette(
     val primary: Color = Color(0xFF7C4DFF),
     val secondary: Color = Color(0xFF00E5FF),
@@ -30,7 +32,7 @@ data class AmbientPalette(
 
 object ArtworkPaletteExtractor {
 
-    private val paletteCache = LruCache<String, AmbientPalette>(80)
+    private val paletteCache = LruCache<String, AmbientPalette>(100)
 
     fun extract(
         track: Track?,
@@ -69,7 +71,7 @@ object ArtworkPaletteExtractor {
     private fun loadTrackBitmapRobust(context: Context?, track: Track): Bitmap? {
         if (context == null) return null
         val options = BitmapFactory.Options().apply {
-            inSampleSize = 2
+            inSampleSize = 4
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
 
@@ -158,7 +160,7 @@ object ArtworkPaletteExtractor {
     private fun extractDominantPaletteFromBitmap(rawBitmap: Bitmap): AmbientPalette {
         return try {
             val softwareBmp = ensureSoftwareBitmap(rawBitmap)
-            val scaled = Bitmap.createScaledBitmap(softwareBmp, 48, 48, true)
+            val scaled = Bitmap.createScaledBitmap(softwareBmp, 64, 64, true)
 
             val width = scaled.width
             val height = scaled.height

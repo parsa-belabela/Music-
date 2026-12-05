@@ -327,43 +327,41 @@ fun ShareSongDialog(
                 palette = palette
             )
 
-            // 2. Main Vertical Studio Layout — Guaranteed Full Viewport Fit on Every Device
-            BoxWithConstraints(
+            // 2. Main Vertical Studio Layout — Strict 3-Zone Edge-to-Edge Proportional Fit
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(horizontal = 18.dp, vertical = 8.dp)
+                    .systemBarsPadding()
+                    .padding(horizontal = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                val maxCardH = (maxHeight - 196.dp).coerceIn(240.dp, 540.dp)
-                val maxCardW = (maxWidth - 24.dp).coerceAtLeast(160.dp)
-
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                // Zone 1: Top Header (wrapContentHeight)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .wrapContentHeight()
+                        .padding(top = 8.dp)
                 ) {
-                    // Floating Header: Share Studio + Lyrics Toggle Pill + Close Orb
                     ShareStudioTopHeader(
                         isLyricsMode = isLyricsMode,
                         onToggleLyrics = toggleLyricsMode,
                         onDismiss = onDismiss
                     )
+                }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Centered Floating 9:16 Story Preview Frame with 3D Drag Tilt Parallax
+                // Zone 2: Center Preview Stage (weight(1f) -> 9:16 card scales fluidly on every phone)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val frameShape = RoundedCornerShape(30.dp)
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val frameShape = RoundedCornerShape(30.dp)
-                        Box(
-                            modifier = Modifier
-                                .heightIn(max = maxCardH)
-                                .widthIn(max = maxCardW)
-                                .fillMaxHeight()
-                                .aspectRatio(9f / 16f, matchHeightConstraintsFirst = true)
+                            .fillMaxHeight()
+                            .aspectRatio(9f / 16f, matchHeightConstraintsFirst = true)
                             .graphicsLayer {
                                 rotationX = tiltX
                                 rotationY = tiltY
@@ -459,8 +457,14 @@ fun ShareSongDialog(
                     }
                 }
 
-                    Spacer(modifier = Modifier.height(12.dp))
-
+                // Zone 3: Bottom Action Bar (wrapContentHeight, 100% above nav bar)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .wrapContentHeight()
+                        .padding(bottom = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     // Horizontal Theme Selector Pills (Mode-Aware, Zero Neon Green)
                     ShareStudioThemeSelectorRow(
                         selectedTheme = selectedTheme,
@@ -481,8 +485,6 @@ fun ShareSongDialog(
                         onDownloadClick = downloadToGallery,
                         onShareClick = shareToStory
                     )
-
-                    Spacer(modifier = Modifier.height(4.dp))
                 }
             }
 

@@ -1,5 +1,7 @@
 package com.example.data.model
 
+import androidx.compose.runtime.Immutable
+
 enum class AppLanguage(val code: String, val titleEn: String, val titleFa: String) {
     ENGLISH("en", "English", "انگلیسی"),
     PERSIAN("fa", "Persian (فارسی)", "فارسی")
@@ -21,6 +23,7 @@ enum class VisualizerQuality(val titleEn: String, val titleFa: String, val fps: 
     QUALITY("High Quality (120 FPS)", "بالاترین کیفیت (۱۲۰ فریم)", 120)
 }
 
+@Immutable
 data class AppSettings(
     val language: AppLanguage = AppLanguage.ENGLISH,
     val theme: AppTheme = AppTheme.PURE_LIQUID_GLASS,

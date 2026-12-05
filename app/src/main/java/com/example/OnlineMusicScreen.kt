@@ -547,7 +547,9 @@ fun buildAuraCoverImageRequest(
     trackId: String?,
     coverUrl: String?,
     isLarge: Boolean = false,
-    allowHardware: Boolean = true
+    allowHardware: Boolean = true,
+    targetWidthPx: Int? = null,
+    targetHeightPx: Int? = null
 ): ImageRequest {
     val optimizedUrl = coverUrl?.trim()?.let { raw ->
         if (raw.startsWith("http://") || raw.startsWith("https://") || raw.startsWith("/cover") || raw.startsWith("/artist-cover") || raw.startsWith("/img")) {
@@ -560,32 +562,30 @@ fun buildAuraCoverImageRequest(
             raw
         }
     }
+    val reqW = (targetWidthPx ?: if (isLarge) 800 else 300).coerceIn(64, 1024)
+    val reqH = (targetHeightPx ?: reqW).coerceIn(64, 1024)
     val keyId = extractTrackIdForCacheKey(trackId, optimizedUrl)
-    val cacheKey = "cover_${keyId}_${isLarge}"
+    val cacheKey = "cover_${keyId}_${if (isLarge) "lg" else "sm"}_${reqW}x${reqH}"
     return ImageRequest.Builder(context)
         .data(optimizedUrl)
-        .addHeader("Accept", "image/webp,image/avif,image/*;q=0.8")
-        .diskCacheKey(cacheKey)
+        .addHeader("Accept", "image/webp, image/avif, image/*;q=0.8")
+        .diskCacheKey("cover_${keyId}_${if (isLarge) "lg" else "sm"}")
         .memoryCacheKey(cacheKey)
         .memoryCachePolicy(CachePolicy.ENABLED)
         .diskCachePolicy(CachePolicy.ENABLED)
+        .size(reqW, reqH)
+        .precision(Precision.INEXACT)
         .apply {
             if (isLarge) {
-                size(900, 900)
-                precision(Precision.INEXACT)
                 bitmapConfig(Bitmap.Config.ARGB_8888)
                 allowRgb565(false)
             } else {
-                size(420, 420)
-                precision(Precision.INEXACT)
                 bitmapConfig(Bitmap.Config.RGB_565)
                 allowRgb565(true)
             }
-            if (!allowHardware) {
-                allowHardware(false)
-            }
+            allowHardware(allowHardware)
         }
-        .crossfade(true)
+        .crossfade(200)
         .build()
 }
 
@@ -594,16 +594,20 @@ fun rememberAuraCoverRequest(
     trackId: String?,
     coverUrl: String?,
     isLarge: Boolean = false,
-    allowHardware: Boolean = true
+    allowHardware: Boolean = true,
+    targetWidthPx: Int? = null,
+    targetHeightPx: Int? = null
 ): ImageRequest {
     val context = LocalContext.current
-    return remember(trackId, coverUrl, isLarge, allowHardware, context) {
+    return remember(trackId, coverUrl, isLarge, allowHardware, targetWidthPx, targetHeightPx, context) {
         buildAuraCoverImageRequest(
             context = context,
             trackId = trackId,
             coverUrl = coverUrl,
             isLarge = isLarge,
-            allowHardware = allowHardware
+            allowHardware = allowHardware,
+            targetWidthPx = targetWidthPx,
+            targetHeightPx = targetHeightPx
         )
     }
 }
@@ -1625,13 +1629,19 @@ object OnlineMusicRepository {
         }
     }
 
-    private fun appendWebpFormatIfWorker(url: String): String {
+    private fun appendWebpFormatIfWorker(url: String, widthPx: Int): String {
         if (url.isBlank()) return url
-        val isWorkerImg = (url.contains("workers.dev", ignoreCase = true) || url.startsWith(BASE_URL)) &&
-            (url.contains("/cover") || url.contains("/artist-cover") || url.contains("/img"))
-        if (!isWorkerImg || url.contains("format=", ignoreCase = true)) return url
-        val sep = if (url.contains("?")) "&" else "?"
-        return "$url${sep}format=webp"
+        if (url.startsWith("file://") || url.startsWith("content://") ||
+            url.startsWith("/storage/") || url.startsWith("/data/") || url.startsWith("/sdcard/")
+        ) {
+            return url
+        }
+        return com.example.network.CloudflareNetworkStack.toProxiedUrl(
+            rawUrl = url,
+            formatWebp = true,
+            quality = 82,
+            widthPx = widthPx
+        )
     }
 
     fun normalizeWorkerImageUrl(rawUrl: String): String = normalizeWorkerBigImageUrl(rawUrl)
@@ -1657,7 +1667,7 @@ object OnlineMusicRepository {
         } else {
             upgraded
         }
-        return appendWebpFormatIfWorker(sized)
+        return appendWebpFormatIfWorker(sized, widthPx = 800)
     }
 
     fun normalizeWorkerSmallImageUrl(rawUrl: String): String {
@@ -1681,7 +1691,7 @@ object OnlineMusicRepository {
         } else {
             downsized
         }
-        return appendWebpFormatIfWorker(sized)
+        return appendWebpFormatIfWorker(sized, widthPx = 300)
     }
 
     fun registerTrackUrls(

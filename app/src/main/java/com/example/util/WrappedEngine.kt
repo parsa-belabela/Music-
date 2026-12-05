@@ -18,6 +18,72 @@ object WrappedEngine {
     private const val PREFS_WRAPPED = "aura_wrapped_alerts"
     private const val CHANNEL_ID = "aura_wrapped_ready_channel"
 
+    data class CountdownDuration(
+        val days: Int,
+        val hours: Int,
+        val minutes: Int,
+        val seconds: Int
+    )
+
+    /**
+     * Authoritative Friday-only unlock check for Weekly Wrapped:
+     * Returns true ONLY when local day of week is Friday (00:00:00 .. 23:59:59).
+     * Strictly false Saturday through Thursday.
+     */
+    fun isWeeklyWrappedUnlocked(now: Calendar = Calendar.getInstance()): Boolean {
+        return now.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY
+    }
+
+    /**
+     * Exact remaining duration until next Friday 00:00:00 local time.
+     * Returns 0d 0h 0m 0s when currently unlocked on Friday.
+     */
+    fun getTimeUntilNextFriday(now: Calendar = Calendar.getInstance()): CountdownDuration {
+        if (isWeeklyWrappedUnlocked(now)) {
+            return CountdownDuration(0, 0, 0, 0)
+        }
+        val target = (now.clone() as Calendar).apply {
+            val dow = get(Calendar.DAY_OF_WEEK)
+            val daysAhead = ((Calendar.FRIDAY - dow + 7) % 7).let { if (it == 0) 7 else it }
+            add(Calendar.DAY_OF_YEAR, daysAhead)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val diffSec = ((target.timeInMillis - now.timeInMillis) / 1000L).coerceAtLeast(0L)
+        val days = (diffSec / 86_400L).toInt()
+        val hours = ((diffSec % 86_400L) / 3_600L).toInt()
+        val minutes = ((diffSec % 3_600L) / 60L).toInt()
+        val seconds = (diffSec % 60L).toInt()
+        return CountdownDuration(days, hours, minutes, seconds)
+    }
+
+    /**
+     * Exact remaining duration until a period unlocks (Friday 00:00 for Weekly, or end-of-period for Monthly/Yearly).
+     */
+    fun getTimeUntilPeriodUnlock(period: WrappedPeriod, now: Calendar = Calendar.getInstance()): CountdownDuration {
+        if (period.timeframe == WrappedTimeframe.WEEKLY) {
+            return getTimeUntilNextFriday(now)
+        }
+        if (!period.isLocked) {
+            return CountdownDuration(0, 0, 0, 0)
+        }
+        val target = (now.clone() as Calendar).apply {
+            add(Calendar.DAY_OF_YEAR, period.daysRemainingUntilUnlock.coerceAtLeast(1))
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val diffSec = ((target.timeInMillis - now.timeInMillis) / 1000L).coerceAtLeast(0L)
+        val days = (diffSec / 86_400L).toInt()
+        val hours = ((diffSec % 86_400L) / 3_600L).toInt()
+        val minutes = ((diffSec % 3_600L) / 60L).toInt()
+        val seconds = (diffSec % 60L).toInt()
+        return CountdownDuration(days, hours, minutes, seconds)
+    }
+
     data class JalaliDate(val year: Int, val month: Int, val day: Int) {
         val monthNameFa: String get() = getPersianMonthName(month)
         val totalDaysInMonth: Int
@@ -143,8 +209,10 @@ object WrappedEngine {
             currentWeekStartCal.get(Calendar.DAY_OF_MONTH)
         )
 
-        val isWeeklyUnlocked48h = (dayOfWeek == Calendar.FRIDAY || dayOfWeek == Calendar.SATURDAY)
-        val safeDaysUntilFriday = if (isWeeklyUnlocked48h) 0 else daysUntilFriday.coerceAtLeast(1)
+        // Strict Friday-only unlock: true ONLY on Friday (00:00:00 .. 23:59:59), false Sat–Thu
+        val isWeeklyUnlocked = isWeeklyWrappedUnlocked(nowCal)
+        val countdownToFriday = getTimeUntilNextFriday(nowCal)
+        val safeDaysUntilFriday = if (isWeeklyUnlocked) 0 else max(1, countdownToFriday.days + if (countdownToFriday.hours > 0 || countdownToFriday.minutes > 0 || countdownToFriday.seconds > 0) 1 else 0)
 
         periods.add(
             WrappedPeriod(
@@ -156,13 +224,13 @@ object WrappedEngine {
                 month = jalaliNow.month,
                 startTimestamp = currentWeekStartMs,
                 endTimestamp = currentWeekEndMs,
-                isLocked = !isWeeklyUnlocked48h,
+                isLocked = !isWeeklyUnlocked,
                 daysRemainingUntilUnlock = safeDaysUntilFriday,
-                unlockTargetDateEn = "Unlocks Friday (Limited 48h Window)",
-                unlockTargetDateFa = "بازگشایی: روز جمعه هر هفته (به مدت محدود ۴۸ ساعت)",
+                unlockTargetDateEn = "Unlocks Every Friday",
+                unlockTargetDateFa = "باز شدن در روز جمعه",
                 timeframe = WrappedTimeframe.WEEKLY,
-                subtitleEn = if (isWeeklyUnlocked48h) "Unlocked for 48 Hours • Weekly Story Ready" else "Locked until Friday ($safeDaysUntilFriday days left)",
-                subtitleFa = if (isWeeklyUnlocked48h) "باز شده به مدت ۴۸ ساعت • آماده تماشا" else toPersianDigits("قفل تا جمعه (${safeDaysUntilFriday} روز مانده • دسترسی ۴۸ ساعته)")
+                subtitleEn = if (isWeeklyUnlocked) "Friday Edition • Weekly Story Ready" else "Unlocks Every Friday",
+                subtitleFa = if (isWeeklyUnlocked) "نسخه جمعه باز شد • آماده تماشا" else "باز شدن در روز جمعه"
             )
         )
 

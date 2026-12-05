@@ -1,0 +1,271 @@
+================================================================================
+DEEP ENGINEERING FIX PROMPT — AURA MUSIC (ANDROID / KOTLIN / JETPACK COMPOSE)
+TARGET ISSUES:
+1. NO-VPN / ANTI-FILTERING CLOUDFLARE NETWORK STACK & IMAGE/API PROXYING
+2. HIGH-QUALITY LOW-BANDWIDTH WEBP IMAGE PIPELINE
+3. TRUE 120 FPS PERFORMANCE & ZERO-LAG TRACK SWITCHING
+4. EDGE-TO-EDGE VIEWPORT FIT (SHARE CARD & WRAPPED STORY MODALS)
+5. STRICT FRIDAY-ONLY HARD LOCK FOR WRAPPED
+================================================================================
+
+[SECTION 0: ARCHITECTURE CONTEXT & STRICT RULES]
+--------------------------------------------------------------------------------
+You are a Staff Android Performance Engineer, Jetpack Compose Specialist, and
+Network Systems Architect.
+Audit and surgically fix the following 5 critical issues in this native Android
+(Kotlin + Jetpack Compose) project (`com.example.*`) WITHOUT breaking the
+existing iOS 26 Liquid Glass UI design, Room database, or Cloudflare Worker
+Telegram integration.
+
+NON-NEGOTIABLE RULES:
+- DO NOT redesign or remove existing Liquid Glass UI components or screens.
+- Apply fixes directly to the exact files referenced below.
+- Verify zero Main-Thread blocking calls, zero memory leaks, and clean Gradle
+  compilation.
+
+================================================================================
+[FIX 1: NO-VPN ANTI-FILTERING NETWORK STACK & CLOUDFLARE PROXYING]
+--------------------------------------------------------------------------------
+PROBLEM:
+The app's Cloudflare Worker (connected to the user's Telegram channel) is NOT
+blocked, yet the online section (`OnlineMusicScreen.kt`), online search, cover
+art, and artist photos (`ArtistAvatar.kt`) FAIL to load without a VPN!
+
+ROOT CAUSES TO AUDIT & FIX IN:
+- `app/src/main/java/com/example/network/CloudflareNetworkStack.kt`
+- `app/src/main/java/com/example/AuraApplication.kt`
+- `app/src/main/java/com/example/OnlineMusicScreen.kt`
+- `app/src/main/java/com/example/ui/components/ArtistAvatar.kt`
+
+REQUIRED IMPLEMENTATION:
+1. **HARDEN `CloudflareNetworkStack.kt` FOR CENSORED NETWORKS (ZERO VPN):**
+   - Implement a resilient `OkHttpClient` with:
+     * **DNS-over-HTTPS (DoH)** via `okhttp3.dnsoverhttps.DnsOverHttps` (or a
+       custom `Dns` implementation) with clean fallback bootstrap IPs (e.g.,
+       Cloudflare `1.1.1.1`, `1.0.0.1`, Quad9 `9.9.9.9`) so ISP DNS poisoning
+       cannot hijack `workers.dev` or custom domains.
+     * **IPv4-First Resolution:** Sort resolved `InetAddress` lists to prefer
+       `Inet4Address` first (prevents 15-second IPv6 blackhole timeouts on
+       mobile ISPs).
+     * **Aggressive Connection Pooling & Smart Retries:** Configure
+       `ConnectionPool(10, 5, TimeUnit.MINUTES)`, `retryOnConnectionFailure(true)`,
+       sane timeouts (`connectTimeout = 10s`, `readTimeout = 20s`), and HTTP/2
+       support.
+     * **Mirror / Fallback Base URLs:** Support an ordered list of Worker mirror
+       URLs (primary custom domain / worker URL + fallback mirror) so if one
+       endpoint times out or throws `SSLHandshakeException` / `ConnectException`,
+       the interceptor seamlessly fails over to the next healthy mirror.
+2. **PROXY ALL EXTERNAL ARTIST APIs & IMAGES THROUGH CLOUDFLARE:**
+   - Audit `ArtistAvatar.kt` and `OnlineMusicScreen.kt` for ANY direct calls to
+     external APIs or CDNs (e.g., iTunes, Deezer, Spotify, Last.fm, Wikipedia,
+     Telegram `api.telegram.org`, `cdn-images`, etc.) that are filtered!
+   - Route ALL external metadata/artist-image API calls AND image downloads
+     through the Cloudflare Worker proxy endpoint (e.g.,
+     `${workerBaseUrl}/proxy?url=${URLEncoder.encode(targetUrl, "UTF-8")}` or
+     existing Worker image route).
+   - Provide a clean helper `CloudflareNetworkStack.toProxiedUrl(rawUrl: String): String`
+     that automatically wraps any non-Worker external URL through the Worker
+     mirror while avoiding double-proxying.
+   - **Also include the exact 15-line Cloudflare Worker JS snippet** (in a
+     comment or `worker_proxy_patch.js` note) showing the `/proxy` + WebP
+     header forwarding route in case the user needs to paste it into their
+     Cloudflare Worker dashboard.
+3. **UNIFY COIL `ImageLoader` IN `AuraApplication.kt`:**
+   - Configure Coil's singleton `ImageLoader` to strictly use
+     `CloudflareNetworkStack.okHttpClient` (NEVER Coil's default OkHttpClient!)
+     so every single `AsyncImage` / `SubcomposeAsyncImage` across the entire
+     app automatically benefits from DoH, IPv4-first, and Cloudflare proxying.
+
+================================================================================
+[FIX 2: HIGH-QUALITY, ULTRA-LOW-BANDWIDTH WEBP IMAGE PIPELINE]
+--------------------------------------------------------------------------------
+PROBLEM:
+Online covers and artist photos consume too much bandwidth and load slowly.
+
+REQUIRED IMPLEMENTATION IN:
+- `app/src/main/java/com/example/AuraApplication.kt`
+- `app/src/main/java/com/example/network/CloudflareNetworkStack.kt`
+- `app/src/main/java/com/example/ui/components/TrackArtworkThumbnail.kt`
+- `app/src/main/java/com/example/ui/components/ArtistAvatar.kt`
+
+1. **REQUEST WEBP AT THE NETWORK LAYER:**
+   - Add an OkHttp Interceptor in `CloudflareNetworkStack.kt` that appends
+     `Accept: image/webp, image/avif, image/*;q=0.8` to all image requests.
+   - If the Worker proxy supports format/resize params, append `?format=webp&q=82&w=...`
+     (e.g., `w=300` for list thumbnails/avatars, `w=800` for Now Playing cover).
+2. **COIL MEMORY & DISK CACHE + HARDWARE BITMAPS:**
+   - In `AuraApplication.kt`, configure Coil's `ImageLoader`:
+     * Memory cache: `25%` of available app memory.
+     * Disk cache: `150 MB` persistent cache (`cacheDir.resolve("aura_webp_cache")`)
+       with `respectCacheHeaders(false)` so covers stay cached offline and never
+       re-download unnecessarily!
+     * `allowHardware(true)` for fast GPU texture upload (except where
+       `ArtworkPaletteExtractor` explicitly requests `allowHardware(false)` for
+       pixel reading).
+     * `crossfade(200)` for silky appearance.
+   - Ensure every `AsyncImage` specifies an explicit target `.size(widthPx, heightPx)`
+     matching its actual UI container (never decoding full-res 3000x3000 images
+     into a 48dp thumbnail!).
+   - For any locally saved/cached custom covers or generated thumbnails, encode
+     using `Bitmap.CompressFormat.WEBP_LOSSY` (API 30+, fallback `WEBP` on older
+     APIs) at quality `82` — tiny file size, razor-sharp visual quality.
+
+================================================================================
+[FIX 3: TRUE 120 FPS PERFORMANCE & INSTANT ZERO-LAG TRACK SWITCHING]
+--------------------------------------------------------------------------------
+PROBLEM:
+Tapping "Next Track" has severe lag/delay, and scrolling/animations drop frames
+instead of running at a locked 120 FPS.
+
+REQUIRED IMPLEMENTATION IN:
+- `app/src/main/java/com/example/MainActivity.kt`
+- `app/src/main/java/com/example/ui/viewmodel/MusicPlayerViewModel.kt`
+- `app/src/main/java/com/example/audio/AudioEngine.kt`
+- `app/src/main/java/com/example/audio/ArtworkPaletteExtractor.kt`
+- `app/src/main/java/com/example/ui/screens/NowPlayingScreen.kt`
+- `app/src/main/java/com/example/ui/screens/MainScreen.kt`
+- `app/src/main/java/com/example/OnlineMusicScreen.kt`
+- `app/src/main/java/com/example/ui/theme/LiquidGlass.kt`
+
+1. **ENABLE NATIVE 120Hz DISPLAY REFRESH RATE (`MainActivity.kt`):**
+   - In `onCreate()` (and `onResume()`), query `display?.supportedModes` (API
+     23+/30+) for the current screen resolution, find the mode with the highest
+     `refreshRate` (e.g., `120f` / `144f`), and set
+     `window.attributes = window.attributes.apply { preferredDisplayModeId = bestMode.modeId }`.
+2. **INSTANT ZERO-LAG TRACK SWITCHING (`MusicPlayerViewModel.kt` & `AudioEngine.kt`):**
+   - **Optimistic UI Update (0ms latency):** The instant the user taps Next /
+     Previous / a Song Row, IMMEDIATELY update `currentTrack` and UI playback
+     state in memory on the Main thread so the artwork, title, and mini-player
+     snap to the new track with ZERO waiting!
+   - **Offload Everything Heavy to Background Dispatchers:**
+     * Move ALL `AudioEngine` preparation, ExoPlayer/MediaPlayer source loading,
+       Room DB playback event logging, and `ArtworkPaletteExtractor` color
+       extraction strictly to `Dispatchers.IO` / `Dispatchers.Default`.
+     * Cancel any in-flight previous track-load job (`trackLoadJob?.cancel()`)
+       before starting the new one so rapid Next-Next-Next tapping never queues
+       up lag!
+     * **Cache Extracted Palettes:** In `ArtworkPaletteExtractor.kt`, add an
+       `LruCache<String, ExtractedPalette>(100)` keyed by track/artwork URL,
+       and downscale bitmaps to `64x64` before running `Palette.from(bitmap)`
+       so color extraction takes `< 3ms` instead of `80ms+`.
+3. **ELIMINATE COMPOSE RECOMPOSITION & BLUR JANK (LOCKED 120 FPS):**
+   - **Defer Frequent State Reads to Draw/Layout Phase:**
+     * In `NowPlayingScreen.kt`, `LiquidGlassProgressBar.kt`, and `MiniPlayer.kt`,
+       NEVER pass a 60/120Hz changing `currentPositionMs` float directly into a
+       high-level Composable that wraps heavy blurs or the whole screen!
+     * Pass position as a lambda `positionProvider: () -> Float` and read it ONLY
+       inside the leaf progress bar's `Modifier.drawWithContent` / `Canvas` or
+       `graphicsLayer { ... }`.
+   - **Stop Re-Blurring Every Frame:**
+     * In `LiquidGlass.kt` and `CinematicAtmosphereBackground.kt`, isolate
+       animated background orbs and `Modifier.blur()` into their own leaf
+       Composable with `Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }`
+       so sibling UI controls NEVER trigger a full-screen blur re-pass.
+   - **Compose Stability & LazyList Keys:**
+     * Annotate `Track`, `Playlist`, `PlaybackState`, `AppSettings`, `LyricsLine`
+       with `@Immutable`.
+     * Ensure EVERY `LazyColumn` / `LazyRow` (especially in `OnlineMusicScreen.kt`,
+       `LibraryScreen.kt`, `PlaylistsScreen.kt`) has stable `key = { it.id }`
+       and `contentType = { ... }` so scrolling is butter-smooth at 120 FPS.
+
+================================================================================
+[FIX 4: FULL EDGE-TO-EDGE VIEWPORT FIT (SHARE CARD & WRAPPED STORY)]
+--------------------------------------------------------------------------------
+PROBLEM:
+Both `ShareSongDialog.kt` and `AuraWrappedStoryModal.kt` overflow past the
+bottom of the screen (clipping the Share button in half) and do not fit cleanly
+from the top status bar to the bottom navigation bar.
+
+REQUIRED IMPLEMENTATION IN:
+- `app/src/main/java/com/example/ui/components/ShareSongDialog.kt`
+- `app/src/main/java/com/example/ui/components/AuraWrappedStoryModal.kt`
+
+1. **TRUE FULL-SCREEN EDGE-TO-EDGE DIALOG PROPERTIES:**
+   - Configure both full-screen modals with:
+     ```kotlin
+     Dialog(
+         onDismissRequest = onDismiss,
+         properties = DialogProperties(
+             usePlatformDefaultWidth = false,
+             decorFitsSystemWindows = false
+         )
+     )
+     ```
+   - On the root container inside the Dialog:
+     * Background mesh/scrim: `Modifier.fillMaxSize()` (extends edge-to-edge
+       behind status bar and navigation bar).
+     * Foreground content `Column`: `Modifier.fillMaxSize().systemBarsPadding()`
+       (ensures top header sits cleanly below the status bar / notch, and bottom
+       buttons sit 100% ABOVE the Android gesture/navigation bar with zero
+       clipping!).
+2. **RESPONSIVE PROPORTIONAL LAYOUT (NEVER CLIPS ON ANY PHONE SCREEN):**
+   - Structure the foreground `Column` strictly as 3 vertical zones:
+     * **Top Header** (`wrapContentHeight`): Title + `+ Lyrics` / Mute / Close
+       buttons.
+     * **Center Preview Stage (`Modifier.weight(1f).fillMaxWidth()`)**:
+       Place the 9:16 Story Card / Wrapped Slide inside a centered `Box` using
+       `Modifier.fillMaxHeight().aspectRatio(9f / 16f, matchHeightConstraintsFirst = true)`
+       with modest vertical padding (`12.dp`). This guarantees the card scales
+       fluidly to fit ANY screen aspect ratio (18:9, 19.5:9, 20:9, compact
+       phones) WITHOUT ever pushing the bottom buttons off-screen!
+     * **Bottom Action Bar** (`wrapContentHeight`, `padding(bottom = 12.dp)`):
+       Theme pills + `Save PNG` & `Share to Story` buttons — 100% visible,
+       never cut off!
+
+================================================================================
+[FIX 5: STRICT FRIDAY-ONLY HARD LOCK FOR WRAPPED]
+--------------------------------------------------------------------------------
+PROBLEM:
+Wrapped currently displays a "Locked" badge visually, yet users can STILL see
+all their stats, Top 5 Anthems, and open the Wrapped Story on non-Friday days!
+
+REQUIRED IMPLEMENTATION IN:
+- `app/src/main/java/com/example/util/WrappedEngine.kt`
+- `app/src/main/java/com/example/ui/screens/WrappedScreen.kt`
+- `app/src/main/java/com/example/ui/components/AuraWrappedStoryModal.kt`
+
+1. **AUTHORITATIVE FRIDAY-ONLY UNLOCK LOGIC (`WrappedEngine.kt`):**
+   - Implement `fun isWeeklyWrappedUnlocked(now: Calendar = Calendar.getInstance()): Boolean`:
+     * Returns `true` **ONLY** when `now.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY`
+       (from Friday 00:00:00 until Friday 23:59:59 local time).
+     * Returns `false` on Saturday, Sunday, Monday, Tuesday, Wednesday, and
+       Thursday!
+   - Implement `fun getTimeUntilNextFriday(now: Calendar = Calendar.getInstance()): CountdownDuration`
+     returning exact `days`, `hours`, `minutes`, `seconds` until Friday 00:00.
+2. **HARD UI & MODAL GATE (`WrappedScreen.kt` & `AuraWrappedStoryModal.kt`):**
+   - When `isWeeklyWrappedUnlocked()` is `false`:
+     * **DO NOT render** the real listening minutes, streams, Top 5 Anthems, or
+       active `Watch Wrapped Story` button!
+     * **BLOCK opening `AuraWrappedStoryModal`** completely (both in the button
+       handler AND as a guard at the top of `AuraWrappedStoryModal`: if locked,
+       immediately dismiss/return).
+     * Instead, display a gorgeous **iOS 26 Liquid Glass Locked State**:
+       - Frosted, heavily blurred redacted preview silhouette in the background.
+       - Centered luminous Liquid Glass Lock Card with an animated Padlock SVG,
+         title (`Unlocks Every Friday` / `باز شدن در روز جمعه`), and a live
+         ticking `tabular-nums` countdown (`3d : 14h : 22m : 09s`).
+       - Tapping the locked card triggers a subtle spring micro-shake + haptic
+         tick (`navigator` / `HapticFeedbackType.LongPress`).
+   - When `isWeeklyWrappedUnlocked()` is `true` (Friday!):
+     * Unlock the full Wrapped dashboard, `Watch Wrapped Story` CTA, and all
+       interactive holographic story slides!
+
+================================================================================
+[FINAL VERIFICATION CHECKLIST]
+--------------------------------------------------------------------------------
+Verify every single item before finishing:
+[ ] 1. Online search, covers, and artist avatars load reliably WITHOUT VPN via
+       `CloudflareNetworkStack` (DoH + IPv4-first + Worker `/proxy` + unified
+       Coil `ImageLoader`).
+[ ] 2. Images request/cache in WebP with explicit target sizes and 150MB offline
+       disk cache.
+[ ] 3. `MainActivity` locks highest display refresh rate (120Hz); tapping Next
+       Track updates UI in 0ms with zero main-thread blocking; Compose blurs &
+       progress bars don't cause full-screen recomposition.
+[ ] 4. `ShareSongDialog` and `AuraWrappedStoryModal` fit 100% edge-to-edge
+       from top status bar to bottom nav bar with zero clipped buttons.
+[ ] 5. Weekly Wrapped is strictly locked Sat–Thu (no stats leaked, story modal
+       blocked, live countdown to Friday) and unlocks automatically on Friday.
+
+START IMPLEMENTATION NOW.
+================================================================================

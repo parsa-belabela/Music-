@@ -46,28 +46,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
 
-        // Optimize hardware display pipeline to maximum supported refresh rate for matching physical resolution
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            try {
-                val currentDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    display
-                } else {
-                    @Suppress("DEPRECATION")
-                    window.windowManager.defaultDisplay
-                }
-                val currentMode = currentDisplay?.mode
-                val maxRefreshMode = currentDisplay?.supportedModes
-                    ?.filter { mode ->
-                        currentMode == null || (mode.physicalWidth == currentMode.physicalWidth && mode.physicalHeight == currentMode.physicalHeight)
-                    }
-                    ?.maxByOrNull { it.refreshRate }
-                if (maxRefreshMode != null) {
-                    val params = window.attributes
-                    params.preferredDisplayModeId = maxRefreshMode.modeId
-                    window.attributes = params
-                }
-            } catch (_: Exception) {}
-        }
+        // Lock hardware display pipeline to maximum supported refresh rate (120Hz / 144Hz)
+        applyMaxRefreshRate()
 
         setContent {
             val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
@@ -117,6 +97,35 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyMaxRefreshRate()
+    }
+
+    private fun applyMaxRefreshRate() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                val currentDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    display
+                } else {
+                    @Suppress("DEPRECATION")
+                    window.windowManager.defaultDisplay
+                }
+                val currentMode = currentDisplay?.mode
+                val bestMode = currentDisplay?.supportedModes
+                    ?.filter { mode ->
+                        currentMode == null || (mode.physicalWidth == currentMode.physicalWidth && mode.physicalHeight == currentMode.physicalHeight)
+                    }
+                    ?.maxByOrNull { it.refreshRate }
+                if (bestMode != null && window.attributes.preferredDisplayModeId != bestMode.modeId) {
+                    window.attributes = window.attributes.apply {
+                        preferredDisplayModeId = bestMode.modeId
+                    }
+                }
+            } catch (_: Exception) {}
         }
     }
 

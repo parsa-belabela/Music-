@@ -322,42 +322,39 @@ class AudioPlaybackService : Service() {
 
     private fun loadRemoteBitmapWithRedirects(urlStr: String): Bitmap? {
         com.example.OnlineMusicRepository.getCachedCoverBitmap(urlStr)?.let { return it }
-        var currentUrl = urlStr
-        var redirects = 0
-        while (redirects < 5) {
-            var conn: java.net.HttpURLConnection? = null
-            try {
-                conn = (java.net.URL(currentUrl).openConnection() as java.net.HttpURLConnection).apply {
-                    instanceFollowRedirects = false
-                    connectTimeout = 20000
-                    readTimeout = 20000
-                    doInput = true
+        return try {
+            val proxiedUrl = com.example.network.CloudflareNetworkStack.toProxiedUrl(
+                rawUrl = urlStr,
+                formatWebp = true,
+                quality = 82,
+                widthPx = 512
+            )
+            if (proxiedUrl.isBlank()) return null
+            val req = okhttp3.Request.Builder()
+                .url(proxiedUrl)
+                .header("Accept", "image/webp, image/avif, image/*;q=0.8")
+                .header("User-Agent", com.example.network.CloudflareNetworkStack.BROWSER_USER_AGENT)
+                .get()
+                .build()
+            com.example.network.CloudflareNetworkStack.imageClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val bytes = resp.body?.bytes() ?: return null
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= 512 && bounds.outHeight / (sample * 2) >= 512) {
+                    sample *= 2
                 }
-                val code = conn.responseCode
-                if (code in listOf(301, 302, 303, 307, 308)) {
-                    val loc = conn.getHeaderField("Location")
-                    conn.disconnect()
-                    if (loc.isNullOrBlank()) return null
-                    currentUrl = java.net.URL(java.net.URL(currentUrl), loc).toString()
-                    redirects++
-                    continue
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+                val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                if (bmp != null) {
+                    com.example.OnlineMusicRepository.cacheCoverBitmap(urlStr, bmp)
                 }
-                if (code in 200..299) {
-                    val bmp = conn.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
-                    conn.disconnect()
-                    if (bmp != null) {
-                        com.example.OnlineMusicRepository.cacheCoverBitmap(urlStr, bmp)
-                    }
-                    return bmp
-                }
-                conn.disconnect()
-                return null
-            } catch (_: Exception) {
-                try { conn?.disconnect() } catch (_: Exception) {}
-                return null
+                bmp
             }
+        } catch (_: Exception) {
+            null
         }
-        return null
     }
 
     private fun loadArtworkBitmap(artworkUriString: String?): Bitmap? {

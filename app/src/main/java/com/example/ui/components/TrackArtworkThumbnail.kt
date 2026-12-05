@@ -12,6 +12,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -20,7 +21,7 @@ import com.example.rememberAuraCoverRequest
 
 /**
  * High-performance, memory-efficient artwork thumbnail with persistent private disk cache
- * bound strictly to the small cover (`cover_small`) for lists, grids, and MiniPlayer.
+ * bound strictly to the small cover (`cover_small`) and exact container pixel dimensions.
  */
 @Composable
 fun TrackArtworkThumbnail(
@@ -37,6 +38,7 @@ fun TrackArtworkThumbnail(
     primaryBorderColor: Color? = null,
     secondaryBorderColor: Color? = null
 ) {
+    val targetPx = with(LocalDensity.current) { size.roundToPx().coerceIn(96, 600) }
     val resolvedSmallUrl = remember(artworkUri, trackId, artist) {
         OnlineMusicRepository.getSmallCoverUrlForTrack(
             trackId = trackId.orEmpty(),
@@ -56,7 +58,9 @@ fun TrackArtworkThumbnail(
             val imageRequest = rememberAuraCoverRequest(
                 trackId = trackId ?: title ?: resolvedSmallUrl,
                 coverUrl = resolvedSmallUrl,
-                isLarge = false
+                isLarge = false,
+                targetWidthPx = targetPx,
+                targetHeightPx = targetPx
             )
             AsyncImage(
                 model = imageRequest,

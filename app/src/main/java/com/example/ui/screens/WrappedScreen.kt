@@ -4,8 +4,12 @@ import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,7 +33,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -38,7 +44,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
@@ -103,9 +111,46 @@ fun WrappedScreen(
     var showInteractiveStoryModal by remember { mutableStateOf(false) }
     var lockedToastText by remember { mutableStateOf<String?>(null) }
     val shakeOffsetX = remember { Animatable(0f) }
+    val lockCardShakeX = remember { Animatable(0f) }
+
+    // Live 1-second ticker so countdown updates smoothly and Friday 00:00 unlocks automatically
+    var liveNowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1000L)
+            liveNowMillis = System.currentTimeMillis()
+        }
+    }
+
+    val liveCalendar = remember(liveNowMillis) {
+        java.util.Calendar.getInstance().apply { timeInMillis = liveNowMillis }
+    }
+    val isWeeklyUnlockedNow = remember(liveNowMillis) {
+        WrappedEngine.isWeeklyWrappedUnlocked(liveCalendar)
+    }
 
     val selectedTimeframe = selectedPeriod?.timeframe ?: WrappedTimeframe.WEEKLY
-    val isPeriodLocked = selectedPeriod?.isLocked == true
+    val isPeriodLocked = when (selectedTimeframe) {
+        WrappedTimeframe.WEEKLY -> !isWeeklyUnlockedNow
+        else -> selectedPeriod?.isLocked == true
+    }
+
+    val liveCountdown = remember(liveNowMillis, selectedPeriod, selectedTimeframe) {
+        if (selectedTimeframe == WrappedTimeframe.WEEKLY) {
+            WrappedEngine.getTimeUntilNextFriday(liveCalendar)
+        } else if (selectedPeriod != null) {
+            WrappedEngine.getTimeUntilPeriodUnlock(selectedPeriod, liveCalendar)
+        } else {
+            WrappedEngine.getTimeUntilNextFriday(liveCalendar)
+        }
+    }
+
+    // Hard safety guard: never allow story modal to remain open if period is locked
+    LaunchedEffect(isPeriodLocked) {
+        if (isPeriodLocked && showInteractiveStoryModal) {
+            showInteractiveStoryModal = false
+        }
+    }
 
     LaunchedEffect(lockedToastText) {
         if (lockedToastText != null) {
@@ -136,15 +181,33 @@ fun WrappedScreen(
 
     fun triggerLockedShake(period: WrappedPeriod) {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        val days = period.daysRemainingUntilUnlock.coerceAtLeast(1)
-        lockedToastText = if (isFa) {
-            "${period.displayNameFa} تا ${formatNum(days)} روز دیگر باز می‌شود"
+        lockedToastText = if (period.timeframe == WrappedTimeframe.WEEKLY) {
+            if (isFa) "باز شدن در روز جمعه" else "Unlocks Every Friday"
         } else {
-            "${period.displayNameEn} unlocks in $days day${if (days == 1) "" else "s"}"
+            val days = period.daysRemainingUntilUnlock.coerceAtLeast(1)
+            if (isFa) {
+                "${period.displayNameFa} تا ${formatNum(days)} روز دیگر باز می‌شود"
+            } else {
+                "${period.displayNameEn} unlocks in $days day${if (days == 1) "" else "s"}"
+            }
         }
         scope.launch {
             listOf(-11f, 11f, -7f, 7f, -3f, 0f).forEach { target ->
                 shakeOffsetX.animateTo(target, animationSpec = tween(42))
+            }
+        }
+    }
+
+    fun triggerLockCardShake() {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        lockedToastText = if (selectedTimeframe == WrappedTimeframe.WEEKLY) {
+            if (isFa) "باز شدن در روز جمعه" else "Unlocks Every Friday"
+        } else {
+            if (isFa) "این دوره هنوز قفل است" else "This Wrapped period is still locked"
+        }
+        scope.launch {
+            listOf(-14f, 14f, -10f, 10f, -5f, 5f, 0f).forEach { target ->
+                lockCardShakeX.animateTo(target, animationSpec = tween(38))
             }
         }
     }
@@ -272,8 +335,18 @@ fun WrappedScreen(
                 )
             }
 
-            // 3. Hero Liquid Glass Stats Card (Wrapped Image 1)
-            if (effectiveStats != null) {
+            // 3. Hard Lock Gate: NEVER render real stats, Top 5, or Story CTA while locked
+            if (isPeriodLocked) {
+                item(key = "wrapped_locked_state") {
+                    WrappedLiquidGlassLockedState(
+                        timeframe = selectedTimeframe,
+                        countdown = liveCountdown,
+                        isFa = isFa,
+                        shakeOffsetX = lockCardShakeX.value,
+                        onLockedCardTap = { triggerLockCardShake() }
+                    )
+                }
+            } else if (effectiveStats != null) {
                 item {
                     val hoursStr = "%.1f".format(Locale.US, effectiveStats.totalListeningHours)
                     val completionRatePct = (effectiveStats.completionRate.coerceIn(0f, 1f) * 100).toInt()
@@ -809,7 +882,7 @@ fun WrappedScreen(
         }
     }
 
-    if (showInteractiveStoryModal && effectiveStats != null) {
+    if (!isPeriodLocked && showInteractiveStoryModal && effectiveStats != null) {
         AuraWrappedStoryModal(
             stats = effectiveStats,
             palette = palette,
@@ -887,7 +960,11 @@ private fun SlidingWrappedSegmentedControl(
         Row(modifier = Modifier.fillMaxSize()) {
             items.forEach { (tf, label) ->
                 val active = selectedTimeframe == tf
-                val isTfLocked = periods.firstOrNull { it.timeframe == tf }?.isLocked == true
+                val isTfLocked = if (tf == WrappedTimeframe.WEEKLY) {
+                    !WrappedEngine.isWeeklyWrappedUnlocked()
+                } else {
+                    periods.firstOrNull { it.timeframe == tf }?.isLocked == true
+                }
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -1047,4 +1124,345 @@ private fun WrappedSubHairline() {
             .height(26.dp)
             .background(Color.White.copy(alpha = 0.12f))
     )
+}
+
+/**
+ * iOS 26 Liquid Glass Locked State for Wrapped:
+ * - Renders a heavily blurred, redacted placeholder silhouette (zero real stats leaked)
+ * - Overlays a luminous Liquid Glass Lock Card with animated padlock, Friday unlock title,
+ *   live ticking tabular-nums countdown (`3d : 14h : 22m : 09s`), and micro-shake on tap.
+ */
+@Composable
+private fun WrappedLiquidGlassLockedState(
+    timeframe: WrappedTimeframe,
+    countdown: WrappedEngine.CountdownDuration,
+    isFa: Boolean,
+    shakeOffsetX: Float,
+    onLockedCardTap: () -> Unit
+) {
+    val infinite = rememberInfiniteTransition(label = "wrappedLockPulse")
+    val padlockPulse by infinite.animateFloat(
+        initialValue = 0.94f,
+        targetValue = 1.07f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "padlockScale"
+    )
+    val haloAlpha by infinite.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.62f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "padlockHalo"
+    )
+
+    val titleText = when (timeframe) {
+        WrappedTimeframe.WEEKLY -> if (isFa) "باز شدن در روز جمعه" else "Unlocks Every Friday"
+        WrappedTimeframe.MONTHLY -> if (isFa) "باز شدن در پایان ماه" else "Unlocks End of Month"
+        WrappedTimeframe.YEARLY -> if (isFa) "باز شدن در پایان سال" else "Unlocks End of Year"
+    }
+    val subtitleText = when (timeframe) {
+        WrappedTimeframe.WEEKLY -> if (isFa)
+            "کارنامه هفتگی و استوری تعاملی شما دقیقاً هر جمعه باز می‌شود."
+        else
+            "Your weekly listening recap & interactive story unlock every Friday."
+        WrappedTimeframe.MONTHLY -> if (isFa)
+            "گزارش ماهانه در روز پایانی ماه به مدت محدود باز می‌شود."
+        else
+            "Your monthly sonic highlights unlock on the final day of the month."
+        WrappedTimeframe.YEARLY -> if (isFa)
+            "کارنامه کامل سالانه در روز آخر سال آماده تماشا خواهد بود."
+        else
+            "Your annual music retrospective unlocks at the end of the year."
+    }
+
+    val countdownText = String.format(
+        Locale.US,
+        "%dd : %02dh : %02dm : %02ds",
+        countdown.days,
+        countdown.hours,
+        countdown.minutes,
+        countdown.seconds
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+            .testTag("wrapped_locked_state_container"),
+        contentAlignment = Alignment.Center
+    ) {
+        // 1. Heavily Blurred Redacted Preview Silhouette (ZERO real stats or track names)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .blur(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(210.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                Color(0x33A78BFA),
+                                Color(0x221E293B),
+                                Color(0x2838BDF8)
+                            )
+                        )
+                    )
+                    .padding(22.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .width(120.dp)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(Color.White.copy(alpha = 0.20f))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(180.dp)
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White.copy(alpha = 0.24f))
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        repeat(4) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.White.copy(alpha = 0.14f))
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Redacted Top 5 Anthems silhouette rows
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                repeat(4) { idx ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.White.copy(alpha = 0.16f))
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.65f - idx * 0.08f)
+                                    .height(13.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.White.copy(alpha = 0.20f))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.40f)
+                                    .height(10.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(Color.White.copy(alpha = 0.12f))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Centered Luminous iOS 26 Liquid Glass Lock Card
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp)
+                .offset { IntOffset(shakeOffsetX.roundToInt(), 0) }
+                .liquidGlass(
+                    shape = RoundedCornerShape(30.dp),
+                    thickness = GlassThickness.THICK,
+                    tintColor = Color(0xFF10121C),
+                    tintAlpha = 0.72f,
+                    borderWidth = 1.2.dp,
+                    accentColor = Color(0xFFC4B5FD).copy(alpha = 0.45f)
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onLockedCardTap
+                )
+                .padding(horizontal = 22.dp, vertical = 28.dp)
+                .testTag("wrapped_locked_card"),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Animated Prismatic Padlock Orb
+                Box(
+                    modifier = Modifier
+                        .size(76.dp)
+                        .scale(padlockPulse),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color(0xFFA78BFA).copy(alpha = haloAlpha),
+                                    Color(0xFF38BDF8).copy(alpha = haloAlpha * 0.45f),
+                                    Color.Transparent
+                                )
+                            ),
+                            radius = size.minDimension * 0.62f
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        Color(0x44A78BFA),
+                                        Color(0x3360A5FA),
+                                        Color(0x33F9A8D4)
+                                    )
+                                )
+                            )
+                            .border(
+                                width = 1.2.dp,
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.72f),
+                                        Color(0xFFC4B5FD).copy(alpha = 0.45f),
+                                        Color.White.copy(alpha = 0.20f)
+                                    )
+                                ),
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Locked",
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+
+                // Primary Lock Title ("Unlocks Every Friday" / "باز شدن در روز جمعه")
+                Text(
+                    text = titleText,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 22.sp,
+                        letterSpacing = (-0.3).sp
+                    ),
+                    textAlign = TextAlign.Center
+                )
+
+                Text(
+                    text = subtitleText,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        color = Color.White.copy(alpha = 0.68f),
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        textDirection = TextDirection.Content
+                    ),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+
+                // Live Ticking Tabular-Nums Countdown Capsule (`3d : 14h : 22m : 09s`)
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .border(
+                                width = 0.95.dp,
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color(0x99E9D5FF),
+                                        Color(0x99BAE6FD),
+                                        Color(0x99FED7AA)
+                                    )
+                                ),
+                                shape = RoundedCornerShape(20.dp)
+                            )
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("wrapped_friday_countdown"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = countdownText,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 21.sp,
+                                letterSpacing = 0.6.sp,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            maxLines = 1,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
+                // Disabled Frosted Hint Pill
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .border(0.7.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.HourglassEmpty,
+                        contentDescription = null,
+                        tint = WrappedMintSoft.copy(alpha = 0.85f),
+                        modifier = Modifier.size(13.5.dp)
+                    )
+                    Text(
+                        text = if (isFa) "به گوش دادن ادامه دهید تا جمعه آماده شود" else "Keep listening — stats reveal on Friday",
+                        color = Color.White.copy(alpha = 0.65f),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
 }

@@ -1,14 +1,17 @@
 package com.example.data.model
 
+import androidx.compose.runtime.Immutable
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
+@Immutable
 data class WordTimestamp(
     val word: String,
     val startMs: Long,
     val endMs: Long
 )
 
+@Immutable
 data class LyricsLine(
     val timestampMs: Long,
     val text: String,

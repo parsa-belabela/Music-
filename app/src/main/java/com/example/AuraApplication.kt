@@ -33,10 +33,9 @@ class AuraApplication : Application(), ImageLoaderFactory {
 
     val globalImageLoader: ImageLoader by lazy {
         ImageLoader.Builder(this)
-            .okHttpClient(com.example.network.CloudflareNetworkStack.imageClient)
+            .okHttpClient(com.example.network.CloudflareNetworkStack.okHttpClient)
             .respectCacheHeaders(false)
-            .allowRgb565(true)
-            .bitmapConfig(Bitmap.Config.RGB_565)
+            .allowHardware(true)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
             .networkCachePolicy(CachePolicy.ENABLED)
@@ -47,11 +46,11 @@ class AuraApplication : Application(), ImageLoaderFactory {
             }
             .diskCache {
                 DiskCache.Builder()
-                    .directory(filesDir.resolve("aura_permanent_covers"))
-                    .maxSizeBytes(500L * 1024L * 1024L)
+                    .directory(cacheDir.resolve("aura_webp_cache"))
+                    .maxSizeBytes(150L * 1024L * 1024L)
                     .build()
             }
-            .crossfade(true)
+            .crossfade(200)
             .build()
     }
 

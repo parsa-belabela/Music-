@@ -163,6 +163,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     val dynamicToast: StateFlow<DynamicIslandToast?> = _dynamicToast.asStateFlow()
     private var toastDismissJob: Job? = null
     private var hiddenBufferWarmJob: Job? = null
+    private var trackLoadJob: Job? = null
 
     fun showDynamicToast(title: String, subtitle: String? = null, emoji: String = "✨", isAccent: Boolean = false) {
         toastDismissJob?.cancel()
@@ -737,16 +738,17 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     private fun playTrackInternal(track: Track, queue: List<Track>, queueIndex: Int, startPositionMs: Long = 0L) {
+        // Cancel any in-flight track switch immediately so rapid Next-Next-Next taps never queue up lag
+        trackLoadJob?.cancel()
+        hiddenBufferWarmJob?.cancel()
+
         // ۱. نهایی‌سازی آهنگ قبلی (اگر زیر ۵۰٪ بوده، کاملاً نادیده گرفته می‌شود)
         commitActiveListeningSession(wasSkipped = true)
 
         val effectiveTrack = track.copy(isFavorite = repository.isTrackLiked(track.id, track.isFavorite))
-        val effectiveQueue = queue.map { q ->
-            if (q.id == effectiveTrack.id) effectiveTrack
-            else q.copy(isFavorite = repository.isTrackLiked(q.id, q.isFavorite))
-        }
+        val safeIdx = queueIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
 
-        // ۲. ریست کامل شمارنده‌ها برای آهنگ جدید
+        // ۲. ریست فوری شمارنده‌ها و آپدیت Optimistic با تاخیر 0ms روی Main Thread
         hasCountedCurrentTrackForAd = false
         hasCountedCurrentTrackForWrapped = false
         activeWrappedEventId = 0L
@@ -759,12 +761,10 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         _currentLyrics.value = emptyList()
         _currentLyricsEntity.value = null
 
-        val safeIdx = queueIndex.coerceIn(0, (effectiveQueue.size - 1).coerceAtLeast(0))
-
         _playbackState.update {
             it.copy(
                 currentTrack = effectiveTrack,
-                queue = effectiveQueue,
+                queue = queue,
                 queueIndex = safeIdx,
                 status = PlayerStatus.BUFFERING,
                 isPlayWhenReady = true,
@@ -773,72 +773,98 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             )
         }
 
-        // ۳. شروع بلافاصله پخش صوتی از ثانیه صفر؛ تاخیر ۴.۵ ثانیه‌ای برای کش پنهان جهت عدم رقابت با پهنای باند استریم بدون فیلترشکن
-        hiddenBufferWarmJob?.cancel()
-        val cachedFile = OnlineCacheHolder.getCachedFileIfPresent(app, effectiveTrack.id)
-            ?: OnlineCacheHolder.getStreamBufferFileIfPresent(app, effectiveTrack.id)
-        if (cachedFile != null) {
-            val localReadyTrack = effectiveTrack.copy(uri = cachedFile.absolutePath)
-            audioEngine.playTrack(localReadyTrack, startPositionMs)
-        } else {
-            val resolvedTrack = if (effectiveTrack.uri.startsWith("/")) {
+        // ۳. انتقال تمام عملیات دیسک، کش، تحلیل صدا، پالت رنگ و دیتابیس به Dispatchers.IO با قابلیت لغو فوری
+        trackLoadJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val cachedFile = OnlineCacheHolder.getCachedFileIfPresent(app, effectiveTrack.id)
+                ?: OnlineCacheHolder.getStreamBufferFileIfPresent(app, effectiveTrack.id)
+
+            val readyTrack = if (cachedFile != null) {
+                effectiveTrack.copy(uri = cachedFile.absolutePath)
+            } else if (effectiveTrack.uri.startsWith("/")) {
                 val resolved = OnlineMusicRepository.resolveWorkerUrl(effectiveTrack.uri)
                 if (resolved.startsWith("http")) effectiveTrack.copy(uri = resolved) else effectiveTrack
             } else {
                 effectiveTrack
             }
-            audioEngine.playTrack(resolvedTrack, startPositionMs)
-            if (resolvedTrack.uri.startsWith("http://") || resolvedTrack.uri.startsWith("https://")) {
-                hiddenBufferWarmJob = viewModelScope.launch {
+
+            if (coroutineContext[kotlinx.coroutines.Job]?.isActive != true) return@launch
+
+            // ExoPlayer APIs must execute on the application's main looper, while all I/O stays off Main
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                if (_playbackState.value.currentTrack?.id != effectiveTrack.id) return@withContext
+                audioEngine.playTrack(readyTrack, startPositionMs)
+                AudioPlaybackService.update(
+                    context = app,
+                    title = effectiveTrack.title,
+                    artist = effectiveTrack.artist,
+                    album = effectiveTrack.album,
+                    artworkUri = effectiveTrack.artworkUri,
+                    isPlaying = true,
+                    durationMs = effectiveTrack.durationMs,
+                    positionMs = startPositionMs
+                )
+            }
+
+            if (coroutineContext[kotlinx.coroutines.Job]?.isActive != true) return@launch
+
+            // Background hidden stream buffer warm-up (4.5s delay so it never competes with playback start)
+            if (cachedFile == null && (readyTrack.uri.startsWith("http://") || readyTrack.uri.startsWith("https://"))) {
+                hiddenBufferWarmJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                     kotlinx.coroutines.delay(4500L)
-                    if (_playbackState.value.currentTrack?.id == resolvedTrack.id &&
+                    if (_playbackState.value.currentTrack?.id == readyTrack.id &&
                         audioEngine.status.value == PlayerStatus.PLAYING
                     ) {
-                        OnlineCacheHolder.warmStreamBufferInBackground(app, resolvedTrack) { bufferedFile ->
-                            if (bufferedFile != null && _playbackState.value.currentTrack?.id == resolvedTrack.id) {
+                        OnlineCacheHolder.warmStreamBufferInBackground(app, readyTrack) { bufferedFile ->
+                            if (bufferedFile != null && _playbackState.value.currentTrack?.id == readyTrack.id) {
                                 if (audioEngine.status.value == PlayerStatus.ERROR) {
-                                    audioEngine.playTrack(
-                                        resolvedTrack.copy(uri = bufferedFile.absolutePath),
-                                        0L,
-                                        autoPlay = _playbackState.value.isPlayWhenReady
-                                    )
+                                    viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                                        audioEngine.playTrack(
+                                            readyTrack.copy(uri = bufferedFile.absolutePath),
+                                            0L,
+                                            autoPlay = _playbackState.value.isPlayWhenReady
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
 
-        // توجه مهم: در لحظه کلیک روی آهنگ هیچ چیزی در OnlineTasteEngine یا Wrapped ثبت نمی‌شود
-        // تا زمانی که کاربر واقعاً حداقل نصف آهنگ (۵۰٪) را گوش دهد!
-
-        loadLyricsForTrack(track)
-
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            var profile = repository.getAudioProfile(track.id)
-            if (profile == null) {
-                profile = trackAnalyzer.analyze(app, track)
-                if (!track.uri.startsWith("http://") && !track.uri.startsWith("https://")) {
-                    repository.saveAudioProfile(profile)
+            // Extract artwork palette (<3ms with 100-entry LruCache + 64x64 downscale)
+            launch(kotlinx.coroutines.Dispatchers.Default) {
+                val palette = ArtworkPaletteExtractor.extract(effectiveTrack, _appSettings.value, app)
+                if (_playbackState.value.currentTrack?.id == effectiveTrack.id) {
+                    _activePalette.value = palette
                 }
             }
-            _currentTrackAudioProfile.value = profile
-            if (!track.uri.startsWith("http://") && !track.uri.startsWith("https://")) {
-                val envFloats = profile.waveformEnvelope
-                    .split(",")
-                    .mapNotNull { it.trim().toFloatOrNull() }
-                    .toFloatArray()
-                audioEngine.setTrackWaveformEnvelope(envFloats)
+
+            // Load lyrics asynchronously without blocking track switch
+            loadLyricsForTrack(effectiveTrack)
+
+            // Audio profile / waveform envelope off main thread
+            launch(kotlinx.coroutines.Dispatchers.IO) {
+                var profile = repository.getAudioProfile(effectiveTrack.id)
+                if (profile == null) {
+                    profile = trackAnalyzer.analyze(app, effectiveTrack)
+                    if (!effectiveTrack.uri.startsWith("http://") && !effectiveTrack.uri.startsWith("https://")) {
+                        repository.saveAudioProfile(profile)
+                    }
+                }
+                if (_playbackState.value.currentTrack?.id == effectiveTrack.id) {
+                    _currentTrackAudioProfile.value = profile
+                    if (!effectiveTrack.uri.startsWith("http://") && !effectiveTrack.uri.startsWith("https://")) {
+                        val envFloats = profile.waveformEnvelope
+                            .split(",")
+                            .mapNotNull { it.trim().toFloatOrNull() }
+                            .toFloatArray()
+                        audioEngine.setTrackWaveformEnvelope(envFloats)
+                    }
+                }
             }
-        }
 
-        // توجه: دیگر در لحظه شروع آهنگ recordPlay صدا زده نمیشود تا آهنگهای اسکیپشده شمارش نشوند!
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val palette = ArtworkPaletteExtractor.extract(track, _appSettings.value, app)
-            _activePalette.value = palette
-            saveLastPlayback(track.id, queue.map { it.id }, startPositionMs)
-
+            // Persist playback pointer & optionally preload next local track
+            saveLastPlayback(effectiveTrack.id, queue.map { it.id }, startPositionMs)
             if (_appSettings.value.preloadNextTrack && queue.size > 1) {
                 val nextIdx = (safeIdx + 1) % queue.size
                 queue.getOrNull(nextIdx)?.let { nextTrack ->
@@ -848,17 +874,6 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 }
             }
         }
-
-        AudioPlaybackService.update(
-            context = app,
-            title = track.title,
-            artist = track.artist,
-            album = track.album,
-            artworkUri = track.artworkUri,
-            isPlaying = audioEngine.status.value == PlayerStatus.PLAYING,
-            durationMs = track.durationMs,
-            positionMs = startPositionMs
-        )
     }
 
     fun playTrack(track: Track, newQueue: List<Track>? = null, startPositionMs: Long = 0L) {

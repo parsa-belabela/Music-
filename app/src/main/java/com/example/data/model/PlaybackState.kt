@@ -1,5 +1,7 @@
 package com.example.data.model
 
+import androidx.compose.runtime.Immutable
+
 enum class PlayerStatus {
     IDLE,
     PLAYING,
@@ -20,6 +22,7 @@ enum class ShuffleMode {
     INTELLIGENT
 }
 
+@Immutable
 data class PlaybackState(
     val currentTrack: Track? = null,
     val status: PlayerStatus = PlayerStatus.IDLE,

@@ -77,6 +77,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -87,8 +88,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
 import com.example.OnlineMusicRepository
 import com.example.audio.AmbientPalette
@@ -96,6 +99,7 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.ListeningTimeSlot
 import com.example.data.model.TopStatItem
 import com.example.data.model.WrappedStats
+import com.example.data.model.WrappedTimeframe
 import com.example.ui.theme.GlassThickness
 import com.example.ui.theme.LiquidMotion
 import com.example.ui.theme.iosTouchFlex
@@ -195,6 +199,16 @@ fun AuraWrappedStoryModal(
     onPauseAudio: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    // Hard security gate: NEVER render Wrapped Story when locked or non-Friday for Weekly Wrapped
+    val isHardLocked = stats.period.isLocked ||
+        (stats.period.timeframe == WrappedTimeframe.WEEKLY && !WrappedEngine.isWeeklyWrappedUnlocked())
+    if (isHardLocked) {
+        LaunchedEffect(Unit) {
+            onDismiss()
+        }
+        return
+    }
+
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -315,6 +329,19 @@ fun AuraWrappedStoryModal(
             decorFitsSystemWindows = false
         )
     ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            dialogWindow?.let { win ->
+                win.setLayout(
+                    android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                    android.view.WindowManager.LayoutParams.MATCH_PARENT
+                )
+                win.setDimAmount(0f)
+                win.setBackgroundDrawableResource(android.R.color.transparent)
+                WindowCompat.setDecorFitsSystemWindows(win, false)
+            }
+        }
+
         val dismissScale = (1f - (dismissOffsetY.value / 1400f).coerceIn(0f, 0.14f))
 
         Box(
@@ -374,7 +401,7 @@ fun AuraWrappedStoryModal(
                 }
                 .testTag("aura_wrapped_story_modal")
         ) {
-            // Subtle Pure OLED Ambient Aurora Backdrop per Slide
+            // Subtle Pure OLED Ambient Aurora Backdrop per Slide (edge-to-edge behind system bars)
             val auraColors = when (currentSlide) {
                 0 -> listOf(Color(0x36A78BFA), Color(0x20F472B6), Color.Black)
                 1 -> listOf(Color(0x3660A5FA), Color(0x24C084FC), Color.Black)
@@ -392,173 +419,177 @@ fun AuraWrappedStoryModal(
                     )
             )
 
-            // Main Slide Content
-            AnimatedContent(
-                targetState = currentSlide,
-                transitionSpec = {
-                    (fadeIn(tween(340)) + scaleIn(initialScale = 0.96f, animationSpec = LiquidMotion.iosSheet()))
-                        .togetherWith(fadeOut(tween(220)) + scaleOut(targetScale = 1.03f, animationSpec = tween(220)))
-                },
-                label = "wrappedStorySlideTransition",
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-            ) { slideIdx ->
-                when (slideIdx) {
-                    0 -> SoundStatusStorySlide(
-                        status = soundStatus,
-                        isFa = isFa,
-                        onShareCard = { exportAndShareSlide(0, saveToGallery = false) }
-                    )
-                    1 -> TopArtistHolographicPassSlide(
-                        stats = stats,
-                        status = soundStatus,
-                        isFa = isFa,
-                        onSavePass = { exportAndShareSlide(1, saveToGallery = true) },
-                        onSharePass = { exportAndShareSlide(1, saveToGallery = false) }
-                    )
-                    else -> TopArtistsFannedDeckSlide(
-                        stats = stats,
-                        isFa = isFa,
-                        inspectedIndex = inspectedArtistIndex,
-                        onToggleInspect = { idx ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            if (inspectedArtistIndex == idx) {
-                                inspectedArtistIndex = null
-                            } else {
-                                inspectedArtistIndex = idx
-                                // Audio preview for the inspected artist's top track
-                                val artistName = stats.topArtists.getOrNull(idx)?.name
-                                val previewTrack = stats.topSongs.firstOrNull {
-                                    artistName != null && it.artist.contains(artistName, ignoreCase = true)
-                                } ?: stats.topSongs.getOrNull(idx) ?: stats.topSongs.firstOrNull()
-                                if (!isMuted && previewTrack != null) {
-                                    onPlayTrack(previewTrack.trackId)
-                                }
-                            }
-                        },
-                        onShareStory = { exportAndShareSlide(2, saveToGallery = false) }
-                    )
-                }
-            }
-
-            // Top Segmented Liquid Glass Progress Bars + Floating Mute & Close Orbs
+            // Foreground 3-Zone Edge-to-Edge Container (strictly inset by status + navigation bars)
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .alpha(hudAlpha)
-                    .align(Alignment.TopCenter),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .fillMaxSize()
+                    .systemBarsPadding()
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                // Zone 1: Top Segmented Liquid Glass Progress Bars + Floating Mute & Close Orbs
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .wrapContentHeight()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .alpha(hudAlpha),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    for (i in 0 until totalSlides) {
-                        val barFill = when {
-                            i < currentSlide -> 1f
-                            i == currentSlide -> slideProgress.value
-                            else -> 0f
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(3.2.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(Color.White.copy(alpha = 0.22f))
-                        ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        for (i in 0 until totalSlides) {
+                            val barFill = when {
+                                i < currentSlide -> 1f
+                                i == currentSlide -> slideProgress.value
+                                else -> 0f
+                            }
                             Box(
                                 modifier = Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(barFill)
+                                    .weight(1f)
+                                    .height(3.2.dp)
                                     .clip(RoundedCornerShape(50))
-                                    .background(Color.White)
+                                    .background(Color.White.copy(alpha = 0.22f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(barFill)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.White)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            AppleAuraEmblemIcon(tint = Color.White, size = 18.dp)
+                            Text(
+                                text = "AURA WRAPPED • 2026",
+                                color = Color.White.copy(alpha = 0.78f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.1.sp
                             )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .liquidGlass(
+                                        shape = CircleShape,
+                                        thickness = GlassThickness.THIN,
+                                        tintColor = Color(0xFF14151B),
+                                        tintAlpha = 0.42f,
+                                        borderWidth = 0.85.dp,
+                                        accentColor = Color.White.copy(alpha = 0.30f)
+                                    )
+                                    .iosTouchFlex(pressedScale = 0.88f)
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        isMuted = !isMuted
+                                        if (isMuted) {
+                                            onPauseAudio()
+                                        } else {
+                                            stats.topSongs.firstOrNull()?.trackId?.let { onPlayTrack(it) }
+                                        }
+                                    }
+                                    .testTag("story_mute_orb"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = "Toggle Audio",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .liquidGlass(
+                                        shape = CircleShape,
+                                        thickness = GlassThickness.THIN,
+                                        tintColor = Color(0xFF14151B),
+                                        tintAlpha = 0.42f,
+                                        borderWidth = 0.85.dp,
+                                        accentColor = Color.White.copy(alpha = 0.30f)
+                                    )
+                                    .iosTouchFlex(pressedScale = 0.88f)
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onDismiss()
+                                    }
+                                    .testTag("story_close_orb"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Close Story",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        AppleAuraEmblemIcon(tint = Color.White, size = 18.dp)
-                        Text(
-                            text = "AURA WRAPPED • 2026",
-                            color = Color.White.copy(alpha = 0.78f),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.1.sp
+                // Zone 2 + 3: Main Slide Stage (weight(1f) guarantees bottom Share/Save buttons never clip)
+                AnimatedContent(
+                    targetState = currentSlide,
+                    transitionSpec = {
+                        (fadeIn(tween(340)) + scaleIn(initialScale = 0.96f, animationSpec = LiquidMotion.iosSheet()))
+                            .togetherWith(fadeOut(tween(220)) + scaleOut(targetScale = 1.03f, animationSpec = tween(220)))
+                    },
+                    label = "wrappedStorySlideTransition",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) { slideIdx ->
+                    when (slideIdx) {
+                        0 -> SoundStatusStorySlide(
+                            status = soundStatus,
+                            isFa = isFa,
+                            onShareCard = { exportAndShareSlide(0, saveToGallery = false) }
                         )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .liquidGlass(
-                                    shape = CircleShape,
-                                    thickness = GlassThickness.THIN,
-                                    tintColor = Color(0xFF14151B),
-                                    tintAlpha = 0.42f,
-                                    borderWidth = 0.85.dp,
-                                    accentColor = Color.White.copy(alpha = 0.30f)
-                                )
-                                .iosTouchFlex(pressedScale = 0.88f)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    isMuted = !isMuted
-                                    if (isMuted) {
-                                        onPauseAudio()
-                                    } else {
-                                        stats.topSongs.firstOrNull()?.trackId?.let { onPlayTrack(it) }
+                        1 -> TopArtistHolographicPassSlide(
+                            stats = stats,
+                            status = soundStatus,
+                            isFa = isFa,
+                            onSavePass = { exportAndShareSlide(1, saveToGallery = true) },
+                            onSharePass = { exportAndShareSlide(1, saveToGallery = false) }
+                        )
+                        else -> TopArtistsFannedDeckSlide(
+                            stats = stats,
+                            isFa = isFa,
+                            inspectedIndex = inspectedArtistIndex,
+                            onToggleInspect = { idx ->
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (inspectedArtistIndex == idx) {
+                                    inspectedArtistIndex = null
+                                } else {
+                                    inspectedArtistIndex = idx
+                                    val artistName = stats.topArtists.getOrNull(idx)?.name
+                                    val previewTrack = stats.topSongs.firstOrNull {
+                                        artistName != null && it.artist.contains(artistName, ignoreCase = true)
+                                    } ?: stats.topSongs.getOrNull(idx) ?: stats.topSongs.firstOrNull()
+                                    if (!isMuted && previewTrack != null) {
+                                        onPlayTrack(previewTrack.trackId)
                                     }
                                 }
-                                .testTag("story_mute_orb"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = "Toggle Audio",
-                                tint = Color.White,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .liquidGlass(
-                                    shape = CircleShape,
-                                    thickness = GlassThickness.THIN,
-                                    tintColor = Color(0xFF14151B),
-                                    tintAlpha = 0.42f,
-                                    borderWidth = 0.85.dp,
-                                    accentColor = Color.White.copy(alpha = 0.30f)
-                                )
-                                .iosTouchFlex(pressedScale = 0.88f)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onDismiss()
-                                }
-                                .testTag("story_close_orb"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Close Story",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                            },
+                            onShareStory = { exportAndShareSlide(2, saveToGallery = false) }
+                        )
                     }
                 }
             }
@@ -595,11 +626,14 @@ private fun SoundStatusStorySlide(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 24.dp)
-            .padding(top = 84.dp, bottom = 22.dp),
+            .padding(top = 6.dp, bottom = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.wrapContentHeight(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Text(
                 text = if (isFa) "وضعیت صوتی من" else "My Sound Status",
                 color = Color.White.copy(alpha = 0.72f),
@@ -613,29 +647,39 @@ private fun SoundStatusStorySlide(
                 style = MaterialTheme.typography.displaySmall.copy(
                     color = Color.White,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 40.sp,
+                    fontSize = 36.sp,
                     letterSpacing = (-0.8).sp
                 ),
                 textAlign = TextAlign.Center
             )
         }
 
-        // Floating Metallic Chrome-Glass Centerpiece
+        // Floating Metallic Chrome-Glass Centerpiece — scales fluidly inside weight(1f)
         Box(
             modifier = Modifier
-                .size(230.dp)
-                .graphicsLayer {
-                    translationY = bobY + gyroPitch * 12f
-                    translationX = gyroRoll * 14f
-                    rotationZ = swayRot + gyroRoll * 5f
-                },
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(vertical = 12.dp),
             contentAlignment = Alignment.Center
         ) {
-            MetallicChromeStatusArtwork(
-                type = status.type,
-                shimmerOffset = sin(floatPhase),
-                modifier = Modifier.fillMaxSize()
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                    .sizeIn(maxWidth = 230.dp, maxHeight = 230.dp)
+                    .graphicsLayer {
+                        translationY = bobY + gyroPitch * 12f
+                        translationX = gyroRoll * 14f
+                        rotationZ = swayRot + gyroRoll * 5f
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                MetallicChromeStatusArtwork(
+                    type = status.type,
+                    shimmerOffset = sin(floatPhase),
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         // Bottom Specular Liquid Glass Caption Card + Share Footer
@@ -897,17 +941,20 @@ private fun TopArtistHolographicPassSlide(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 22.dp)
-            .padding(top = 80.dp, bottom = 22.dp),
+            .padding(top = 6.dp, bottom = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.wrapContentHeight(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Text(
                 text = if (isFa) "برترین خواننده من" else "My Top Artist",
                 style = MaterialTheme.typography.headlineMedium.copy(
                     color = Color.White,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 30.sp,
+                    fontSize = 28.sp,
                     letterSpacing = (-0.5).sp
                 )
             )
@@ -919,11 +966,19 @@ private fun TopArtistHolographicPassSlide(
             )
         }
 
-        // 3D Interactive Holographic Collectible Pass
+        // 3D Interactive Holographic Collectible Pass — fluid weight(1f) guarantees buttons never clip
         Box(
             modifier = Modifier
+                .weight(1f)
                 .fillMaxWidth()
-                .height(396.dp)
+                .padding(vertical = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .heightIn(max = 410.dp)
+                    .fillMaxWidth()
                 .graphicsLayer {
                     rotationX = animRotX
                     rotationY = animRotY
@@ -1158,8 +1213,9 @@ private fun TopArtistHolographicPassSlide(
                 )
             }
         }
+        }
 
-        // Footer Action Pills: Save Pass & Share
+        // Footer Action Pills: Save Pass & Share (100% visible above nav bar)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1214,17 +1270,20 @@ private fun TopArtistsFannedDeckSlide(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 18.dp)
-            .padding(top = 76.dp, bottom = 18.dp),
+            .padding(top = 6.dp, bottom = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.wrapContentHeight(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Text(
                 text = if (isFa) "۵ خواننده برتر من" else "My Top Artists",
                 style = MaterialTheme.typography.headlineMedium.copy(
                     color = Color.White,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 28.sp,
+                    fontSize = 26.sp,
                     letterSpacing = (-0.5).sp
                 )
             )
@@ -1240,11 +1299,12 @@ private fun TopArtistsFannedDeckSlide(
             )
         }
 
-        // Fanned 5-Card 2-Row Collectible Deck
+        // Fanned 5-Card 2-Row Collectible Deck — fluid weight(1f) so ranking + Share button never clip
         Box(
             modifier = Modifier
+                .weight(1f)
                 .fillMaxWidth()
-                .height(292.dp),
+                .padding(vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
             val baseAngles = listOf(-7f, 7f, -10f, 0f, 10f)

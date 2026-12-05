@@ -686,7 +686,7 @@ fun LibraryScreen(
 
                     // Sort Pills Row
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(SortOption.values()) { option ->
+                        items(SortOption.values(), key = { it.name }, contentType = { "sort_pill" }) { option ->
                             val isSelected = selectedSort == option
                             Box(
                                 modifier = Modifier
@@ -716,7 +716,7 @@ fun LibraryScreen(
             }
 
             // 6. Track Rows with Animated Edit Mode Controls + LiveEqualizerBars
-            items(sortedTracks, key = { it.id }) { track ->
+            items(sortedTracks, key = { it.id }, contentType = { "library_track_row" }) { track ->
                 val isCurrent = currentTrackId == track.id
                 val isDisintegrating = disintegratingTrackId == track.id
 
