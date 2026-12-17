@@ -7,9 +7,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.AuraApplication
 import com.example.LyricsRepository
-import com.example.OnlineCacheHolder
-import com.example.OnlineMusicRepository
-import com.example.OnlineTasteEngine
 import com.example.audio.AmbientPalette
 import com.example.audio.ArtworkPaletteExtractor
 import com.example.audio.AudioAnalysisData
@@ -323,19 +320,6 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                                 activeWrappedEventId = insertedId
                             }
                             repository.recordPlay(trackWithRealDuration.id)
-                            if (
-                                trackWithRealDuration.uri.startsWith("http") ||
-                                trackWithRealDuration.id.startsWith("online_") ||
-                                trackWithRealDuration.id.startsWith("cf_")
-                            ) {
-                                OnlineTasteEngine.recordTrackListen(app, trackWithRealDuration)
-                                _onlineRecentTracks.value = OnlineTasteEngine.getRecentOnlineTracks(app)
-                                _userTopArtists.value = OnlineTasteEngine.getTopArtistsForUser(
-                                    app,
-                                    recentlyPlayed.value,
-                                    favoriteTracks.value
-                                )
-                            }
                             UserProfileManager.refreshProfileWithDatabase(app, repository)
                             refreshCurrentWrappedStats()
                         }
@@ -469,12 +453,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             }
         }
 
-        // بارگذاری اولیه پیشنهادهای آنلاین ساعتی و ترند آمریکا و جهان بر اساس سلیقه کاربر
-        OnlineCacheHolder.refreshDownloadedSet(app)
-        _onlineRecentTracks.value = OnlineTasteEngine.getRecentOnlineTracks(app)
-        refreshOnlineRecommendations()
-
-        // Feature 14: Instant Resume
+        // Feature 14: Instant Resume (100% Local-First)
         viewModelScope.launch {
             allTracks.collect { tracks ->
                 if (tracks.isNotEmpty() && !hasRestoredPlayback) {
@@ -482,10 +461,13 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                     restoreLastPlaybackIfAvailable(tracks)
                     checkSmartFeatures()
                 }
+                if (tracks.isNotEmpty()) {
+                    refreshLocalRecommendations(tracks)
+                }
             }
         }
 
-        // Live real-time detection of newly downloaded songs
+        // Live real-time detection of newly added local audio files
         repository.startObservingMediaStore(viewModelScope) {
             checkSmartFeatures()
         }
@@ -493,98 +475,45 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun selectTrendingMode(mode: String) {
         _selectedTrendingMode.value = mode
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            _isLoadingOnlineRecommendations.value = true
-            val topArtists = OnlineTasteEngine.getTopArtistsForUser(
-                context = app,
-                localRecent = recentlyPlayed.value,
-                localFavorites = favoriteTracks.value
-            )
-            _userTopArtists.value = topArtists
-            val trending = OnlineTasteEngine.fetchTrendingAndTasteFeed(app, mode, topArtists)
-            if (trending.isNotEmpty()) {
-                _onlineTrendingTracks.value = trending
-            }
-            _isLoadingOnlineRecommendations.value = false
-        }
+        refreshLocalRecommendations(allTracks.value)
     }
 
     fun refreshOnlineRecommendations() {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            _isLoadingOnlineRecommendations.value = true
-            try {
-                val topArtists = OnlineTasteEngine.getTopArtistsForUser(
-                    context = app,
-                    localRecent = recentlyPlayed.value,
-                    localFavorites = favoriteTracks.value
-                )
-                _userTopArtists.value = topArtists
-                val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-
-                val onlineTimeSlot = OnlineTasteEngine.fetchOnlineTimeSlotTracks(app, hour, topArtists)
-                if (onlineTimeSlot.isNotEmpty()) {
-                    _timeSlotTracks.value = onlineTimeSlot
-                }
-
-                val trending = OnlineTasteEngine.fetchTrendingAndTasteFeed(
-                    context = app,
-                    mode = _selectedTrendingMode.value,
-                    topArtists = topArtists
-                )
-                if (trending.isNotEmpty()) {
-                    _onlineTrendingTracks.value = trending
-                }
-            } catch (_: Exception) {
-            } finally {
-                _isLoadingOnlineRecommendations.value = false
-            }
-        }
+        refreshLocalRecommendations(allTracks.value)
     }
 
-    /**
-     * دانلود انتخابی آهنگ در فضای گوشی و افزودن دائمی به آرشیو آهنگ‌های کاربر
-     * (برای کاربران عادی با فراخوانی تبلیغ جایزه‌دار تپسل و برای کاربران VIP مستقیم)
-     */
-    fun downloadTrackToDeviceLibrary(track: Track) {
-        com.example.monetization.TapsellPlus.showRewardedAd(
-            context = app,
-            zoneId = "" // TODO: Insert Rewarded Zone ID
-        ) {
-            OnlineCacheHolder.downloadTrackExplicitly(app, track) { downloadedFile ->
-                if (downloadedFile != null) {
-                    viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                        val realDurMs = try {
-                            val mmr = android.media.MediaMetadataRetriever()
-                            mmr.setDataSource(downloadedFile.absolutePath)
-                            val d = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-                            mmr.release()
-                            if (d != null && d > 5_000L) d else track.durationMs
-                        } catch (_: Exception) {
-                            track.durationMs
-                        }
-                        val savedTrack = track.copy(
-                            uri = downloadedFile.absolutePath,
-                            durationMs = realDurMs,
-                            dateAdded = System.currentTimeMillis(),
-                            isDemo = false
-                        )
-                        repository.saveDownloadedTrackToLibrary(savedTrack)
-                    }
-                    val isFa = _appSettings.value.language == AppLanguage.PERSIAN
-                    android.widget.Toast.makeText(
-                        app,
-                        if (isFa) "«${track.title}» دانلود شد و به آهنگ‌های گوشی اضافه گردید ✓" else "\"${track.title}\" saved to device songs ✓",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
-                } else {
-                    val isFa = _appSettings.value.language == AppLanguage.PERSIAN
-                    android.widget.Toast.makeText(
-                        app,
-                        if (isFa) "خطا در دانلود فایل صوتی" else "Failed to download track",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
+    fun refreshLocalRecommendations(tracks: List<Track> = allTracks.value) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            if (tracks.isEmpty()) {
+                _timeSlotTracks.value = emptyList()
+                _onlineTrendingTracks.value = emptyList()
+                _userTopArtists.value = emptyList()
+                return@launch
+            }
+            val topArtists = (recentlyPlayed.value + favoriteTracks.value + tracks)
+                .map { it.artist.trim() }
+                .filter { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) }
+                .groupingBy { it }
+                .eachCount()
+                .entries
+                .sortedByDescending { it.value }
+                .map { it.key }
+                .take(10)
+            _userTopArtists.value = topArtists
+
+            val timeSlot = repository.getTracksForCurrentTimeSlot(12)
+            _timeSlotTracks.value = timeSlot.ifEmpty { tracks.shuffled().take(12) }
+
+            val curated = when (_selectedTrendingMode.value) {
+                "MOST_PLAYED" -> tracks.sortedByDescending { it.playCount }.take(15)
+                "RECENT" -> tracks.sortedByDescending { it.dateAdded }.take(15)
+                else -> {
+                    val favs = tracks.filter { it.isFavorite }.shuffled().take(5)
+                    val others = tracks.filterNot { it.isFavorite }.shuffled().take(10)
+                    (favs + others).distinctBy { it.id }.ifEmpty { tracks.shuffled().take(12) }
                 }
             }
+            _onlineTrendingTracks.value = curated
         }
     }
 
@@ -622,12 +551,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             }
             _unlockedStyles.value = unlocked
 
-            // Time of day recommendation tracks (prioritize online recommendations; fallback to local only if offline)
+            // Local time-of-day recommendations
             if (_timeSlotTracks.value.isEmpty()) {
-                val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-                val topArtists = OnlineTasteEngine.getTopArtistsForUser(app, recentlyPlayed.value, favoriteTracks.value)
-                val onlineRecs = OnlineTasteEngine.fetchOnlineTimeSlotTracks(app, hour, topArtists)
-                _timeSlotTracks.value = onlineRecs.ifEmpty { repository.getTracksForCurrentTimeSlot(12) }
+                _timeSlotTracks.value = repository.getTracksForCurrentTimeSlot(12)
             }
 
             // Background audio profile analysis
@@ -718,19 +644,6 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                     eventId = 0L,
                     sessionTimestamp = sessionTimestamp
                 )
-                if (
-                    trackSnapshot.uri.startsWith("http") ||
-                    trackSnapshot.id.startsWith("online_") ||
-                    trackSnapshot.id.startsWith("cf_")
-                ) {
-                    OnlineTasteEngine.recordTrackListen(app, trackSnapshot)
-                    _onlineRecentTracks.value = OnlineTasteEngine.getRecentOnlineTracks(app)
-                    _userTopArtists.value = OnlineTasteEngine.getTopArtistsForUser(
-                        app,
-                        recentlyPlayed.value,
-                        favoriteTracks.value
-                    )
-                }
             }
             UserProfileManager.refreshProfileWithDatabase(app, repository)
             refreshCurrentWrappedStats()
@@ -773,26 +686,13 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             )
         }
 
-        // ۳. انتقال تمام عملیات دیسک، کش، تحلیل صدا، پالت رنگ و دیتابیس به Dispatchers.IO با قابلیت لغو فوری
+        // ۳. انتقال تمام عملیات دیسک، تحلیل صدا، پالت رنگ و دیتابیس به Dispatchers.IO با قابلیت لغو فوری (۱۰۰٪ محلی)
         trackLoadJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val cachedFile = OnlineCacheHolder.getCachedFileIfPresent(app, effectiveTrack.id)
-                ?: OnlineCacheHolder.getStreamBufferFileIfPresent(app, effectiveTrack.id)
-
-            val readyTrack = if (cachedFile != null) {
-                effectiveTrack.copy(uri = cachedFile.absolutePath)
-            } else if (effectiveTrack.uri.startsWith("/")) {
-                val resolved = OnlineMusicRepository.resolveWorkerUrl(effectiveTrack.uri)
-                if (resolved.startsWith("http")) effectiveTrack.copy(uri = resolved) else effectiveTrack
-            } else {
-                effectiveTrack
-            }
-
             if (coroutineContext[kotlinx.coroutines.Job]?.isActive != true) return@launch
 
-            // ExoPlayer APIs must execute on the application's main looper, while all I/O stays off Main
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
                 if (_playbackState.value.currentTrack?.id != effectiveTrack.id) return@withContext
-                audioEngine.playTrack(readyTrack, startPositionMs)
+                audioEngine.playTrack(effectiveTrack, startPositionMs)
                 AudioPlaybackService.update(
                     context = app,
                     title = effectiveTrack.title,
@@ -806,30 +706,6 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             }
 
             if (coroutineContext[kotlinx.coroutines.Job]?.isActive != true) return@launch
-
-            // Background hidden stream buffer warm-up (4.5s delay so it never competes with playback start)
-            if (cachedFile == null && (readyTrack.uri.startsWith("http://") || readyTrack.uri.startsWith("https://"))) {
-                hiddenBufferWarmJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                    kotlinx.coroutines.delay(4500L)
-                    if (_playbackState.value.currentTrack?.id == readyTrack.id &&
-                        audioEngine.status.value == PlayerStatus.PLAYING
-                    ) {
-                        OnlineCacheHolder.warmStreamBufferInBackground(app, readyTrack) { bufferedFile ->
-                            if (bufferedFile != null && _playbackState.value.currentTrack?.id == readyTrack.id) {
-                                if (audioEngine.status.value == PlayerStatus.ERROR) {
-                                    viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                                        audioEngine.playTrack(
-                                            readyTrack.copy(uri = bufferedFile.absolutePath),
-                                            0L,
-                                            autoPlay = _playbackState.value.isPlayWhenReady
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
 
             // Extract artwork palette (<3ms with 100-entry LruCache + 64x64 downscale)
             launch(kotlinx.coroutines.Dispatchers.Default) {
@@ -1860,19 +1736,51 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun deleteTrack(track: Track) {
         viewModelScope.launch {
-            if (_playbackState.value.currentTrack?.id == track.id) {
-                val currentQueue = _playbackState.value.queue
-                if (currentQueue.size > 1) {
-                    nextTrack()
+            val state = _playbackState.value
+            val wasCurrent = state.currentTrack?.id == track.id
+            val filteredQueue = state.queue.filterNot { it.id == track.id }
+            originalQueue = originalQueue.filterNot { it.id == track.id }
+            shuffledQueue = shuffledQueue.filterNot { it.id == track.id }
+
+            if (wasCurrent) {
+                if (filteredQueue.isNotEmpty()) {
+                    val nextIdx = state.queueIndex.coerceIn(0, filteredQueue.lastIndex)
+                    val replacement = filteredQueue[nextIdx]
+                    playTrackInternal(replacement, filteredQueue, nextIdx)
                 } else {
                     audioEngine.pause()
-                    _playbackState.update { it.copy(currentTrack = null, status = PlayerStatus.IDLE, queue = emptyList()) }
+                    _currentLyrics.value = emptyList()
+                    _currentLyricsEntity.value = null
+                    _playbackState.update {
+                        it.copy(
+                            currentTrack = null,
+                            status = PlayerStatus.IDLE,
+                            isPlayWhenReady = false,
+                            queue = emptyList(),
+                            queueIndex = 0,
+                            currentPositionMs = 0L,
+                            durationMs = 0L
+                        )
+                    }
+                }
+            } else {
+                val newIdx = state.currentTrack?.let { cur ->
+                    filteredQueue.indexOfFirst { it.id == cur.id }.takeIf { it >= 0 }
+                } ?: state.queueIndex.coerceIn(0, (filteredQueue.size - 1).coerceAtLeast(0))
+                _playbackState.update {
+                    it.copy(queue = filteredQueue, queueIndex = newIdx)
                 }
             }
-            _playbackState.update { state ->
-                state.copy(queue = state.queue.filter { it.id != track.id })
-            }
-            repository.deleteTrack(track.id)
+
+            repository.deleteTrack(track)
+            _timeSlotTracks.update { list -> list.filterNot { it.id == track.id } }
+            _onlineTrendingTracks.update { list -> list.filterNot { it.id == track.id } }
+            val isFa = _appSettings.value.language == AppLanguage.PERSIAN
+            showDynamicToast(
+                title = if (isFa) "آهنگ حذف شد" else "Track Deleted",
+                subtitle = track.title,
+                emoji = "🗑️"
+            )
         }
     }
 

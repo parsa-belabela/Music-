@@ -6,7 +6,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -16,17 +15,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -44,9 +40,9 @@ import com.example.audio.AudioAnalysisData
 import com.example.audio.ConnectedAudioDevice
 import com.example.data.model.PlaybackState
 import com.example.data.model.PlayerStatus
-import com.example.ui.theme.AppleMusicCrimson
 import com.example.ui.theme.GlassThickness
 import com.example.ui.theme.LiquidMotion
+import com.example.ui.theme.dualScriptFontFamily
 import com.example.ui.theme.iosTouchFlex
 import com.example.ui.theme.liquidGlass
 import kotlinx.coroutines.delay
@@ -54,13 +50,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Apple Music "Pure Liquid" (iOS 26) Floating Squircle Mini-Player:
- * - Exact Squircle geometry (18.dp radius, 10.dp horizontal margin) floating above the 6-tab bar
- * - Dynamic Cover-Art Prismatic Rim Glow (smooth 700ms crossfade of dominant album colors)
- * - 3 Apple Transport Controls with spring kick & Touch-Flex optical illumination:
- *   Previous (<<), Play/Pause Morph, Next (>>)
- * - Horizontal swipe skips Next/Previous with elastic spring snap-back; tap/swipe-up expands
- * - Zero Unicode emojis
+ * Floating Liquid Glass Mini-Player matching reference Screenshots 2 & 4:
+ * - Translucent frosted glass pill floating directly above the 6-tab bottom dock
+ * - Smooth 600ms cover-derived color tint with crisp 1px specular rim
+ * - Prev | Play/Pause | Next transport controls with 48dp accessible touch targets
+ * - Horizontal swipe skips Next/Previous; tap or swipe-up expands Now Playing
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -99,28 +93,22 @@ fun MiniPlayer(
     }
     val progress = (livePositionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f)
 
-    // Smooth 700ms Cover-Art Prismatic Rim Glow crossfade
-    val targetPrimary = if (palette.isMonochrome) AppleMusicCrimson else palette.primary
-    val targetSecondary = if (palette.isMonochrome) Color(0xFF818CF8) else palette.secondary
-    val targetAccent = if (palette.isMonochrome) Color(0xFFF472B6) else palette.accent
-
     val glowPrimary by animateColorAsState(
-        targetValue = targetPrimary,
-        animationSpec = tween(700, easing = LiquidMotion.iosGlowEasing),
+        targetValue = palette.vibrantAccent,
+        animationSpec = tween(600, easing = LiquidMotion.iosGlowEasing),
         label = "miniGlowPrimary"
     )
-    val glowSecondary by animateColorAsState(
-        targetValue = targetSecondary,
-        animationSpec = tween(700, easing = LiquidMotion.iosGlowEasing),
-        label = "miniGlowSecondary"
+    val glowMid by animateColorAsState(
+        targetValue = palette.mutedMid,
+        animationSpec = tween(600, easing = LiquidMotion.iosGlowEasing),
+        label = "miniGlowMid"
     )
     val glowAccent by animateColorAsState(
-        targetValue = targetAccent,
-        animationSpec = tween(700, easing = LiquidMotion.iosGlowEasing),
+        targetValue = palette.accent,
+        animationSpec = tween(600, easing = LiquidMotion.iosGlowEasing),
         label = "miniGlowAccent"
     )
 
-    // Horizontal swipe-to-skip with elastic spring snap-back
     var rawDragX by remember { mutableFloatStateOf(0f) }
     var isDraggingX by remember { mutableStateOf(false) }
     val animatedOffsetX by animateFloatAsState(
@@ -129,7 +117,6 @@ fun MiniPlayer(
         label = "miniPlayerSwipeX"
     )
 
-    // Spring kick offsets for Previous & Next transport buttons
     var prevKickTarget by remember { mutableFloatStateOf(0f) }
     val prevKickX by animateFloatAsState(
         targetValue = prevKickTarget,
@@ -143,67 +130,35 @@ fun MiniPlayer(
         label = "miniNextKick"
     )
 
-    val squircleShape = RoundedCornerShape(18.dp)
+    val pillShape = RoundedCornerShape(22.dp)
 
-    // Keep media player strip in clean LTR direction (artwork left, controls right)
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(
             modifier = modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp)
+                .padding(horizontal = 12.dp)
                 .graphicsLayer {
                     translationX = animatedOffsetX
                 }
                 .shadow(
-                    elevation = 22.dp,
-                    shape = squircleShape,
-                    ambientColor = glowPrimary.copy(alpha = 0.52f),
-                    spotColor = glowSecondary.copy(alpha = 0.44f)
+                    elevation = 18.dp,
+                    shape = pillShape,
+                    ambientColor = Color.Black.copy(alpha = 0.55f),
+                    spotColor = glowPrimary.copy(alpha = 0.35f)
                 )
                 .iosTouchFlex(
-                    pressedScale = 0.975f,
+                    pressedScale = 0.97f,
                     glowColor = Color.White,
-                    glowAlpha = 0.20f
+                    glowAlpha = 0.18f
                 )
                 .liquidGlass(
-                    shape = squircleShape,
-                    thickness = GlassThickness.THICK,
-                    tintColor = glowPrimary,
-                    tintAlpha = 0.28f,
+                    shape = pillShape,
+                    thickness = GlassThickness.REGULAR,
+                    tintColor = glowMid,
+                    tintAlpha = 0.32f,
                     borderWidth = 1.dp,
-                    accentColor = glowAccent
+                    accentColor = Color.White.copy(alpha = 0.42f)
                 )
-                // Dynamic Cover-Art Prismatic Iridescent Perimeter Sheen (Image 2 signature)
-                .drawWithContent {
-                    drawContent()
-                    val r = 18.dp.toPx()
-                    // Luminous outer prismatic rim
-                    drawRoundRect(
-                        brush = Brush.sweepGradient(
-                            colorStops = arrayOf(
-                                0.00f to Color.White.copy(alpha = 0.65f),
-                                0.22f to glowPrimary.copy(alpha = 0.72f),
-                                0.48f to glowSecondary.copy(alpha = 0.62f),
-                                0.74f to glowAccent.copy(alpha = 0.70f),
-                                1.00f to Color.White.copy(alpha = 0.65f)
-                            ),
-                            center = Offset(size.width * 0.5f, size.height * 0.5f)
-                        ),
-                        cornerRadius = CornerRadius(r, r),
-                        style = Stroke(width = 1.4.dp.toPx())
-                    )
-                    // Subtle top luminous specular band
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                glowPrimary.copy(alpha = 0.16f),
-                                Color.Transparent,
-                                glowAccent.copy(alpha = 0.12f)
-                            )
-                        ),
-                        cornerRadius = CornerRadius(r, r)
-                    )
-                }
                 .pointerInput(track.id) {
                     detectHorizontalDragGestures(
                         onDragStart = { isDraggingX = true },
@@ -256,27 +211,27 @@ fun MiniPlayer(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                        .padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Rounded 42.dp Squircle Artwork Thumbnail with colored drop shadow
+                    // Rounded Artwork Thumbnail
                     Box(
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(44.dp)
                             .shadow(
-                                elevation = 10.dp,
-                                shape = RoundedCornerShape(10.dp),
-                                ambientColor = glowPrimary,
-                                spotColor = glowPrimary
+                                elevation = 8.dp,
+                                shape = RoundedCornerShape(12.dp),
+                                ambientColor = Color.Black.copy(alpha = 0.55f),
+                                spotColor = glowPrimary.copy(alpha = 0.35f)
                             ),
                         contentAlignment = Alignment.Center
                     ) {
                         TrackArtworkThumbnail(
                             artworkUri = track.artworkUri,
                             accentColor = glowPrimary,
-                            size = 42.dp,
-                            shape = RoundedCornerShape(10.dp),
-                            iconSize = 19.dp,
+                            size = 44.dp,
+                            shape = RoundedCornerShape(12.dp),
+                            iconSize = 20.dp,
                             title = track.title,
                             artist = track.artist,
                             trackId = track.id
@@ -285,8 +240,8 @@ fun MiniPlayer(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color.Black.copy(alpha = 0.26f)),
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.Black.copy(alpha = 0.24f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 LiveEqualizerBars(
@@ -298,9 +253,9 @@ fun MiniPlayer(
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(11.dp))
 
-                    // Track Title + Artist with BiDi Auto Direction & Marquee
+                    // Title + Artist with dual-script typography
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.Center
@@ -308,9 +263,10 @@ fun MiniPlayer(
                         Text(
                             text = track.title,
                             style = MaterialTheme.typography.bodyMedium.copy(
+                                fontFamily = dualScriptFontFamily(track.title),
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
-                                fontSize = 13.8.sp,
+                                fontSize = 14.5.sp,
                                 textDirection = TextDirection.Content
                             ),
                             maxLines = 1,
@@ -320,8 +276,9 @@ fun MiniPlayer(
                         Text(
                             text = track.artist,
                             style = MaterialTheme.typography.bodySmall.copy(
-                                color = Color.White.copy(alpha = 0.66f),
-                                fontSize = 11.5.sp,
+                                fontFamily = dualScriptFontFamily(track.artist),
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 12.sp,
                                 textDirection = TextDirection.Content
                             ),
                             maxLines = 1,
@@ -329,14 +286,13 @@ fun MiniPlayer(
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(4.dp))
-
-                    // 1. Previous Track Button (<< with crisp leftward spring kick + Touch-Flex)
+                    // Previous button (48dp touch target)
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .iosTouchFlex(pressedScale = 0.86f, glowColor = Color.White, glowAlpha = 0.32f)
+                            .minimumInteractiveComponentSize()
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .iosTouchFlex(pressedScale = 0.90f, glowColor = Color.White, glowAlpha = 0.28f)
                             .graphicsLayer { translationX = prevKickX }
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
@@ -344,7 +300,7 @@ fun MiniPlayer(
                             ) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 scope.launch {
-                                    prevKickTarget = -9f
+                                    prevKickTarget = -8f
                                     delay(95L)
                                     prevKickTarget = 0f
                                 }
@@ -354,24 +310,25 @@ fun MiniPlayer(
                         contentAlignment = Alignment.Center
                     ) {
                         AppleRewindIcon(
-                            tint = Color.White.copy(alpha = 0.88f),
+                            tint = Color.White.copy(alpha = 0.92f),
                             size = 20.dp
                         )
                     }
 
-                    // 2. Play / Pause Morph Button (elastic squish-bounce + Touch-Flex)
+                    // Play / Pause button (48dp touch target)
                     val playInteraction = remember { MutableInteractionSource() }
                     val playPressed by playInteraction.collectIsPressedAsState()
                     val playScale by animateFloatAsState(
-                        targetValue = if (playPressed) 0.84f else 1f,
+                        targetValue = if (playPressed) 0.88f else 1f,
                         animationSpec = LiquidMotion.iosTap(),
                         label = "miniPlayScale"
                     )
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .iosTouchFlex(pressedScale = 0.88f, glowColor = Color.White, glowAlpha = 0.34f)
+                            .minimumInteractiveComponentSize()
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .iosTouchFlex(pressedScale = 0.90f, glowColor = Color.White, glowAlpha = 0.30f)
                             .graphicsLayer {
                                 scaleX = playScale
                                 scaleY = playScale
@@ -393,12 +350,13 @@ fun MiniPlayer(
                         )
                     }
 
-                    // 3. Next Track Button (>> with crisp rightward spring kick + Touch-Flex)
+                    // Next button (48dp touch target)
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .iosTouchFlex(pressedScale = 0.86f, glowColor = Color.White, glowAlpha = 0.32f)
+                            .minimumInteractiveComponentSize()
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .iosTouchFlex(pressedScale = 0.90f, glowColor = Color.White, glowAlpha = 0.28f)
                             .graphicsLayer { translationX = nextKickX }
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
@@ -406,7 +364,7 @@ fun MiniPlayer(
                             ) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 scope.launch {
-                                    nextKickTarget = 9f
+                                    nextKickTarget = 8f
                                     delay(95L)
                                     nextKickTarget = 0f
                                 }
@@ -427,7 +385,7 @@ fun MiniPlayer(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(2.dp)
-                        .background(Color.White.copy(alpha = 0.08f))
+                        .background(Color.White.copy(alpha = 0.10f))
                 ) {
                     Box(
                         modifier = Modifier
@@ -436,7 +394,7 @@ fun MiniPlayer(
                             .background(
                                 Brush.horizontalGradient(
                                     listOf(
-                                        glowPrimary.copy(alpha = 0.88f),
+                                        glowPrimary.copy(alpha = 0.90f),
                                         glowAccent.copy(alpha = 0.92f),
                                         Color.White.copy(alpha = 0.96f)
                                     )

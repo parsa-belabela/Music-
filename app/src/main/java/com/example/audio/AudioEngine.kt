@@ -24,8 +24,6 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
-import com.example.OnlineCacheHolder
-import com.example.OnlineMusicRepository
 import com.example.data.model.PlayerStatus
 import com.example.data.model.RepeatMode
 import com.example.data.model.Track
@@ -41,7 +39,6 @@ import kotlin.math.roundToInt
 
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
-import com.example.network.CloudflareNetworkStack
 
 data class ConnectedAudioDevice(
     val name: String,
@@ -351,25 +348,19 @@ class AudioEngine(private val context: Context) {
     var repeatMode: RepeatMode = RepeatMode.OFF
         private set
 
-    private fun shouldUseExoPlayer(track: Track): Boolean {
-        return track.id.startsWith("online_") ||
-            track.uri.startsWith("http://") ||
-            track.uri.startsWith("https://") ||
-            track.uri.contains("aura_track_")
-    }
+    private fun shouldUseExoPlayer(track: Track): Boolean = false
 
     private val attemptedFallbackUrls = mutableSetOf<String>()
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun getOrCreateExoPlayer(): ExoPlayer {
         exoPlayer?.let { return it }
-        val okHttpDataSourceFactory = CloudflareNetworkStack.createExoPlayerDataSourceFactory()
-        val dataSourceFactory = DefaultDataSource.Factory(context, okHttpDataSourceFactory)
+        val dataSourceFactory = DefaultDataSource.Factory(context)
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
             .setConstantBitrateSeekingAlwaysEnabled(true)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
-            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(2))
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -493,7 +484,6 @@ class AudioEngine(private val context: Context) {
                         try {
                             val bmp = BitmapFactory.decodeByteArray(artworkBytes, 0, artworkBytes.size)
                             if (bmp != null) {
-                                OnlineMusicRepository.cacheCoverBitmap(active.id, bmp)
                                 val cleanId = active.id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
                                 val coverFile = File(context.cacheDir, "aura_cover_$cleanId.jpg")
                                 FileOutputStream(coverFile).use { out ->
@@ -512,57 +502,11 @@ class AudioEngine(private val context: Context) {
 
             override fun onPlayerError(error: PlaybackException) {
                 if (!usingExoPlayer) return
-                val active = currentActiveTrack
-                Log.e(tag, "ExoPlayer error for ${active?.title}: ${error.message}", error)
-                if (active != null) {
-                    attemptedFallbackUrls.add(active.uri)
-                    val fallbackCandidates = buildList {
-                        OnlineMusicRepository.getFallbackStreamUrl(active)?.let { add(it) }
-                        val rawId = active.id.removePrefix("online_")
-                        val encodedId = try { java.net.URLEncoder.encode(rawId, "UTF-8") } catch (_: Exception) { rawId }
-                        val base = OnlineMusicRepository.WORKER_URL.trimEnd('/')
-                        add("$base/stream?id=$encodedId")
-                        add("$base/stream?id=$encodedId&dl=1")
-                        add("$base/download?id=$encodedId")
-                    }.distinct().filter { it.isNotBlank() && !attemptedFallbackUrls.contains(it) }
-
-                    val nextCandidate = fallbackCandidates.firstOrNull()
-                    if (nextCandidate != null) {
-                        Log.d(tag, "Switching ExoPlayer to resilient fallback stream URL: $nextCandidate")
-                        attemptedFallbackUrls.add(nextCandidate)
-                        playTrackInternalKeepRetry(
-                            active.copy(uri = nextCandidate),
-                            _currentPosition.value,
-                            autoPlay = _isPlayWhenReady.value
-                        )
-                        return
-                    }
-
-                    // Final resilient rescue: buffer to hidden cache via OkHttp streamingClient and auto-play locally
-                    if (active.uri.startsWith("http://") || active.uri.startsWith("https://")) {
-                        _status.value = PlayerStatus.BUFFERING
-                        OnlineCacheHolder.warmStreamBufferInBackground(context, active) { bufferedFile ->
-                            if (bufferedFile != null && currentActiveTrack?.id == active.id) {
-                                Log.d(tag, "Rescued stream via OkHttp local buffer: ${bufferedFile.absolutePath}")
-                                playTrackInternalKeepRetry(
-                                    active.copy(uri = bufferedFile.absolutePath),
-                                    0L,
-                                    autoPlay = _isPlayWhenReady.value
-                                )
-                            } else if (currentActiveTrack?.id == active.id) {
-                                _status.value = PlayerStatus.ERROR
-                                _isPlayWhenReady.value = false
-                                stopProgressTracker()
-                                onError?.invoke("خطا در پخش آنلاین: ${error.localizedMessage ?: "اتصال برقرار نشد"}")
-                            }
-                        }
-                        return
-                    }
-                }
+                Log.e(tag, "Local ExoPlayer error: ${error.message}", error)
                 _status.value = PlayerStatus.ERROR
                 _isPlayWhenReady.value = false
                 stopProgressTracker()
-                onError?.invoke("خطا در پخش آنلاین: ${error.localizedMessage ?: "اتصال برقرار نشد"}")
+                onError?.invoke("خطا در پخش فایل محلی: ${error.localizedMessage ?: "فایل در دسترس نیست"}")
             }
         })
 
@@ -727,88 +671,11 @@ class AudioEngine(private val context: Context) {
         seekWatchdogJob?.cancel()
         seekWatchdogJob = null
 
-        if (shouldUseExoPlayer(track)) {
-            usingExoPlayer = true
-            try {
-                val exo = getOrCreateExoPlayer()
-                exo.stop()
-                exo.clearMediaItems()
-
-                val cachedOnlineFile = OnlineCacheHolder.getCachedFileIfPresent(context, track.id)
-                    ?: OnlineCacheHolder.getStreamBufferFileIfPresent(context, track.id)
-                val targetUri: Uri = when {
-                    cachedOnlineFile != null && cachedOnlineFile.exists() && cachedOnlineFile.length() > 16_384L -> {
-                        Uri.fromFile(cachedOnlineFile)
-                    }
-                    track.uri.startsWith("/") -> {
-                        val f = File(track.uri)
-                        if (f.exists() && f.length() > 16_384L) {
-                            Uri.fromFile(f)
-                        } else {
-                            val resolved = OnlineMusicRepository.resolveWorkerUrl(track.uri)
-                            val fallback = OnlineMusicRepository.getFallbackStreamUrl(track)
-                            Uri.parse(
-                                when {
-                                    resolved.startsWith("http") -> resolved
-                                    !fallback.isNullOrBlank() -> fallback
-                                    else -> track.uri
-                                }
-                            )
-                        }
-                    }
-                    else -> {
-                        val resolved = OnlineMusicRepository.resolveWorkerUrl(track.uri)
-                        Uri.parse(resolved.ifBlank { track.uri })
-                    }
-                }
-
-                exo.repeatMode = if (repeatMode == RepeatMode.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-                exo.setPlaybackSpeed(currentPlaybackSpeed)
-                exo.volume = getEffectiveTargetVolume()
-                exo.setMediaItem(MediaItem.fromUri(targetUri))
-                exo.seekTo(startPositionMs.coerceAtLeast(0L))
-                exo.playWhenReady = autoPlay
-                exo.prepare()
-                if (autoPlay) {
-                    exo.play()
-                }
-
-                // Proactively fetch and cache cover bitmap in background so NowPlayingScreen & MiniPlayer display it immediately
-                engineScope.launch(Dispatchers.IO) {
-                    try {
-                        val coverToLoad = track.artworkUri?.takeIf { it.isNotBlank() }
-                            ?: OnlineMusicRepository.getCoverUrlForTrack(track.id, track.artist)
-                        val bmp = if (!coverToLoad.isNullOrBlank()) {
-                            OnlineMusicRepository.loadCoverBitmapBlocking(coverToLoad)
-                        } else null
-
-                        if (bmp != null) {
-                            OnlineMusicRepository.cacheCoverBitmap(track.id, bmp)
-                            if (track.artworkUri.isNullOrBlank()) {
-                                val cleanId = track.id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-                                val coverFile = File(context.cacheDir, "aura_cover_$cleanId.jpg")
-                                FileOutputStream(coverFile).use { out ->
-                                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)
-                                }
-                                if (coverFile.exists() && coverFile.length() > 100L) {
-                                    _extractedArtworkUri.value = track.id to coverFile.absolutePath
-                                }
-                            }
-                        }
-                    } catch (_: Exception) {}
-                }
-                return
-            } catch (e: Exception) {
-                Log.e(tag, "ExoPlayer init failed for ${track.title}, falling back to MediaPlayer: ${e.message}", e)
-                usingExoPlayer = false
-            }
-        } else {
-            usingExoPlayer = false
-            try {
-                exoPlayer?.stop()
-                exoPlayer?.clearMediaItems()
-            } catch (_: Exception) {}
-        }
+        usingExoPlayer = false
+        try {
+            exoPlayer?.stop()
+            exoPlayer?.clearMediaItems()
+        } catch (_: Exception) {}
 
         // Check if track was preloaded
         val preloaded = preloadedPlayer
@@ -1002,12 +869,6 @@ class AudioEngine(private val context: Context) {
             mp.setOnErrorListener { _, what, extra ->
                 if (transitionId.get() != currentTransitionId) return@setOnErrorListener true
                 Log.e(tag, "MediaPlayer Error: what=$what, extra=$extra for track ${track.title}")
-                val fallbackUrl = com.example.OnlineMusicRepository.getFallbackStreamUrl(track)
-                if (fallbackUrl != null && fallbackUrl != track.uri) {
-                    Log.d(tag, "Switching to fallback stream URL for ${track.title}")
-                    playTrack(track.copy(uri = fallbackUrl), startPositionMs, autoPlay = _isPlayWhenReady.value)
-                    return@setOnErrorListener true
-                }
                 _status.value = PlayerStatus.ERROR
                 _isPlayWhenReady.value = false
                 stopProgressTracker()
@@ -1025,11 +886,6 @@ class AudioEngine(private val context: Context) {
             } catch (_: Exception) {}
             mediaPlayer = null
             isPlayerPrepared = false
-            val fallbackUrl = com.example.OnlineMusicRepository.getFallbackStreamUrl(track)
-            if (fallbackUrl != null && fallbackUrl != track.uri) {
-                playTrack(track.copy(uri = fallbackUrl), startPositionMs, autoPlay = autoPlay)
-                return
-            }
             _status.value = PlayerStatus.ERROR
             _isPlayWhenReady.value = false
             onError?.invoke("Cannot open audio: ${e.localizedMessage ?: "File missing"}")
@@ -1037,26 +893,8 @@ class AudioEngine(private val context: Context) {
     }
 
     private fun setDataSourceForTrack(mp: MediaPlayer, track: Track) {
-        val cachedOnlineFile = com.example.OnlineCacheHolder.getCachedFileIfPresent(context, track.id)
-        if (cachedOnlineFile != null) {
-            mp.setDataSource(cachedOnlineFile.absolutePath)
-            return
-        }
-
-        val streamBufferFile = com.example.OnlineCacheHolder.getStreamBufferFileIfPresent(context, track.id)
-        if (streamBufferFile != null) {
-            mp.setDataSource(streamBufferFile.absolutePath)
-            return
-        }
-
-        if (track.uri.startsWith("http://") || track.uri.startsWith("https://")) {
-            val headers = mapOf(
-                "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
-                "Accept" to "*/*",
-                "Accept-Encoding" to "identity",
-                "Connection" to "keep-alive"
-            )
-            mp.setDataSource(context, Uri.parse(track.uri), headers)
+        if (track.uri.startsWith("http://", ignoreCase = true) || track.uri.startsWith("https://", ignoreCase = true)) {
+            throw IllegalStateException("Remote streaming is disabled in local-first mode")
         } else if (track.isDemo || track.uri.contains("aura/demo") || track.uri.startsWith("/")) {
             val file = if (track.uri.startsWith("file://")) {
                 File(Uri.parse(track.uri).path ?: "")

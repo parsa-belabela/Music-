@@ -94,9 +94,6 @@ object LikedTracksStore {
                 val id = obj.optString("id", "")
                 if (id.isBlank()) continue
                 val artwork = obj.optString("artworkUri", "").takeIf { it.isNotBlank() }
-                if (!artwork.isNullOrBlank()) {
-                    com.example.OnlineMusicRepository.registerCoverUrlForTrack(id, artwork)
-                }
                 list.add(
                     Track(
                         id = id,
@@ -140,6 +137,37 @@ object LikedTracksStore {
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs.edit().putString(KEY_LIKED_TRACKS_JSON, arr.toString()).apply()
         } catch (_: Exception) {}
+    }
+}
+
+object DeletedTracksStore {
+    private const val PREFS_NAME = "aura_deleted_tracks_store"
+    private const val KEY_DELETED_IDS = "deleted_track_ids"
+    private const val KEY_DELETED_URIS = "deleted_track_uris"
+
+    fun markDeleted(context: Context, trackId: String, trackUri: String? = null) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val ids = (prefs.getStringSet(KEY_DELETED_IDS, emptySet()) ?: emptySet()).toMutableSet()
+        ids.add(trackId)
+        val uris = (prefs.getStringSet(KEY_DELETED_URIS, emptySet()) ?: emptySet()).toMutableSet()
+        if (!trackUri.isNullOrBlank()) {
+            uris.add(trackUri)
+        }
+        prefs.edit()
+            .putStringSet(KEY_DELETED_IDS, ids)
+            .putStringSet(KEY_DELETED_URIS, uris)
+            .apply()
+    }
+
+    fun isDeleted(context: Context, trackId: String, trackUri: String? = null): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val ids = prefs.getStringSet(KEY_DELETED_IDS, emptySet()) ?: emptySet()
+        if (trackId in ids) return true
+        if (!trackUri.isNullOrBlank()) {
+            val uris = prefs.getStringSet(KEY_DELETED_URIS, emptySet()) ?: emptySet()
+            if (trackUri in uris) return true
+        }
+        return false
     }
 }
 
@@ -492,10 +520,11 @@ class MusicRepository(
                         ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId).toString()
                     } else null
 
-                    if (duration > 5000) { // Ignore tiny notification sounds
+                    val trackId = "device_$id"
+                    if (duration > 5000 && !DeletedTracksStore.isDeleted(context, trackId, contentUri)) { // Ignore tiny notification sounds & user-deleted tracks
                         tracksFound.add(
                             Track(
-                                id = "device_$id",
+                                id = trackId,
                                 title = title,
                                 artist = artist,
                                 album = album,
@@ -610,7 +639,6 @@ class MusicRepository(
         val nextLiked = !currentFavorite
         musicDao.setFavorite(trackId, nextLiked)
         val dbTrack = musicDao.getTrackById(trackId)
-            ?: com.example.OnlineMusicRepository.findTrackById(trackId)
         if (dbTrack != null) {
             LikedTracksStore.setLiked(context, dbTrack.copy(isFavorite = nextLiked), nextLiked)
         } else if (!nextLiked) {
@@ -702,19 +730,8 @@ class MusicRepository(
         musicDao.purgeInvalidShortPlaybackEvents()
         val events = musicDao.getAllPlaybackEvents()
         val localTracks = musicDao.getAllTracksSync()
-        val onlineMemoryTracks = try {
-            com.example.OnlineMusicRepository.getMemoryCachedAppTracks()
-        } catch (_: Exception) {
-            emptyList()
-        }
-        val onlineTasteTracks = try {
-            com.example.OnlineTasteEngine.getRecentOnlineTracks(context)
-        } catch (_: Exception) {
-            emptyList()
-        }
-        val allTracksList = (localTracks + onlineTasteTracks + onlineMemoryTracks).distinctBy { it.id }
         val firstTimestamp = musicDao.getFirstPlaybackTimestamp() ?: 0L
-        WrappedEngine.computeStats(period, events, allTracksList, firstTimestamp)
+        WrappedEngine.computeStats(period, events, localTracks, firstTimestamp)
     }
 
     suspend fun clearPlaybackHistory() = withContext(Dispatchers.IO) {
@@ -725,9 +742,51 @@ class MusicRepository(
         musicDao.updateTrack(track)
     }
 
+    suspend fun deleteTrack(track: Track) = withContext(Dispatchers.IO) {
+        deleteTrackInternal(track.id, track.uri)
+    }
+
     suspend fun deleteTrack(trackId: String) = withContext(Dispatchers.IO) {
+        val existing = musicDao.getTrackById(trackId)
+        deleteTrackInternal(trackId, existing?.uri)
+    }
+
+    private suspend fun deleteTrackInternal(trackId: String, trackUri: String?) {
+        // 1. Permanently exclude ID & URI so MediaStore rescans never resurrect this deleted track
+        DeletedTracksStore.markDeleted(context, trackId, trackUri)
+
+        // 2. Best-effort deletion of the underlying local file / MediaStore entry if permitted
+        if (!trackUri.isNullOrBlank()) {
+            runCatching {
+                when {
+                    trackUri.startsWith("content://") -> {
+                        context.contentResolver.delete(Uri.parse(trackUri), null, null)
+                    }
+                    trackUri.startsWith("file://") -> {
+                        Uri.parse(trackUri).path?.let { java.io.File(it).delete() }
+                    }
+                    trackUri.startsWith("/") -> {
+                        java.io.File(trackUri).delete()
+                    }
+                }
+            }.onFailure {
+                Log.w(tag, "Scoped storage prevented physical file deletion; track removed from Aura library: ${it.message}")
+            }
+        }
+
+        // 3. Purge from tracks, lyrics, liked store, playback events, and every playlist
         musicDao.deleteTrack(trackId)
         musicDao.deleteLyrics(trackId)
+        musicDao.removeTrackFromAllPlaylists(trackId)
+        musicDao.deletePlaybackEventsForTrack(trackId)
+        LikedTracksStore.removeLikedById(context, trackId)
+
+        val allPlaylists = musicDao.getAllPlaylists().firstOrNull() ?: emptyList()
+        for (playlist in allPlaylists) {
+            if (trackId in playlist.trackIds) {
+                musicDao.insertPlaylist(playlist.copy(trackIds = playlist.trackIds.filterNot { it == trackId }))
+            }
+        }
     }
 
     // Lyrics handling

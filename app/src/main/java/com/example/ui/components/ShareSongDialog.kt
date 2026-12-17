@@ -79,8 +79,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.outlined.StarOutline
 import coil.compose.AsyncImage
-import com.example.OnlineMusicRepository
 import com.example.R
 import com.example.audio.AmbientPalette
 import com.example.data.model.AppLanguage
@@ -88,6 +89,8 @@ import com.example.data.model.LyricsLine
 import com.example.data.model.Track
 import com.example.rememberAuraCoverRequest
 import com.example.ui.theme.LiquidMotion
+import com.example.ui.theme.PlusJakartaFontFamily
+import com.example.ui.theme.VazirmatnFontFamily
 import com.example.ui.theme.iosTouchFlex
 import com.example.util.ShareStudioTheme
 import com.example.util.SongShareCardGenerator
@@ -99,17 +102,9 @@ import kotlinx.coroutines.withContext
 private val STORY_PERSIAN_CHAR_REGEX =
     Regex("[\\u0600-\\u06FF\\u0750-\\u077F\\u08A0-\\u08FF\\uFB50-\\uFDFF\\uFE70-\\uFEFF]")
 
-internal val StoryVazirmatnFontFamily = FontFamily(
-    Font(R.font.readex_pro, FontWeight.Normal)
-)
+internal val StoryVazirmatnFontFamily: FontFamily = VazirmatnFontFamily
 
-internal val StoryIosSansFontFamily = FontFamily(
-    Font(R.font.vazirmatn_medium, FontWeight.Normal),
-    Font(R.font.vazirmatn_semibold, FontWeight.Medium),
-    Font(R.font.vazirmatn_bold, FontWeight.SemiBold),
-    Font(R.font.vazirmatn_bold, FontWeight.Bold),
-    Font(R.font.vazirmatn_bold, FontWeight.ExtraBold)
-)
+internal val StoryIosSansFontFamily: FontFamily = PlusJakartaFontFamily
 
 internal fun isPersianStoryText(text: String): Boolean =
     STORY_PERSIAN_CHAR_REGEX.containsMatchIn(text)
@@ -148,12 +143,17 @@ fun ShareSongDialog(
                     }
                 }
                 sort()
+            } else if (validLyrics.isNotEmpty()) {
+                val defaultCount = minOf(4, validLyrics.size)
+                for (i in 0 until defaultCount) {
+                    add(i)
+                }
             }
         }
     }
 
     var isLyricsMode by remember(track.id) {
-        mutableStateOf(initialSelectedLyrics.isNotEmpty())
+        mutableStateOf(initialSelectedLyrics.isNotEmpty() || validLyrics.isNotEmpty())
     }
     var isLyricsPickerOpen by remember { mutableStateOf(false) }
 
@@ -170,17 +170,12 @@ fun ShareSongDialog(
         } else if (initialSelectedLyrics.isNotEmpty()) {
             initialSelectedLyrics.map { it.trim() }.filter { it.isNotEmpty() }.take(4)
         } else {
-            validLyrics.take(2)
+            validLyrics.take(4)
         }
     }
 
-    val bigCoverUrl = remember(track.id, track.artworkUri, track.artist) {
-        track.coverBig?.takeIf { it.isNotBlank() }
-            ?: OnlineMusicRepository.getBigCoverUrlForTrack(
-                trackId = track.id,
-                fallbackUrl = track.artworkUri,
-                artistName = track.artist
-            )
+    val bigCoverUrl = remember(track.id, track.artworkUri) {
+        track.artworkUri?.takeIf { it.isNotBlank() && !it.startsWith("http", ignoreCase = true) }.orEmpty()
     }
 
     var softwareCoverBitmap by remember(track.id, bigCoverUrl) { mutableStateOf<Bitmap?>(null) }
@@ -193,9 +188,9 @@ fun ShareSongDialog(
             blurredBackgroundBitmap = withContext(Dispatchers.Default) {
                 SongShareCardGenerator.createHeavyBlurredBitmap(
                     source = loaded,
-                    targetW = 160,
-                    targetH = 285,
-                    radius = 28
+                    targetW = 200,
+                    targetH = 356,
+                    radius = 16
                 )
             }
         }
@@ -736,10 +731,11 @@ private fun StoryCardBackgroundCanvas(
 ) {
     when (theme) {
         ShareStudioTheme.LIQUID_GLASS -> {
+            // Exact Snooze / SZA Reference: lush full-bleed softly blurred cover art backdrop
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF0B0C14))
+                    .background(palette.dominantDark)
             ) {
                 val bmp = blurredBitmap ?: coverBitmap
                 if (bmp != null) {
@@ -760,33 +756,19 @@ private fun StoryCardBackgroundCanvas(
                         model = req,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .blur(18.dp)
                     )
                 }
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(palette.primary.copy(alpha = 0.45f), Color.Transparent),
-                            center = Offset(size.width * 0.22f, size.height * 0.24f),
-                            radius = size.width * 0.95f
-                        )
-                    )
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(palette.secondary.copy(alpha = 0.48f), Color.Transparent),
-                            center = Offset(size.width * 0.80f, size.height * 0.78f),
-                            radius = size.width * 0.95f
-                        )
-                    )
-                    drawRect(
-                        brush = Brush.radialGradient(
+                        brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xFF080A12).copy(alpha = 0.18f),
-                                Color(0xFF080A12).copy(alpha = 0.46f),
-                                Color(0xFF06070D).copy(alpha = 0.68f)
-                            ),
-                            center = Offset(size.width * 0.5f, size.height * 0.48f),
-                            radius = size.height * 0.74f
+                                palette.dominantDark.copy(alpha = 0.22f),
+                                Color.Transparent,
+                                palette.dominantDark.copy(alpha = 0.34f)
+                            )
                         )
                     )
                 }
@@ -905,72 +887,52 @@ private fun ShareStudioCenterPlaque(
     onTapLyricsToEdit: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val plaqueShape = RoundedCornerShape(26.dp)
+    val plaqueShape = RoundedCornerShape(22.dp)
     val isTitlePersian = remember(track.title) { isPersianStoryText(track.title) }
     val isArtistPersian = remember(track.artist) { isPersianStoryText(track.artist) }
     val darkTone = theme == ShareStudioTheme.MIDNIGHT_VINYL || theme == ShareStudioTheme.EDITORIAL
 
     Box(
         modifier = modifier
-            .fillMaxWidth(if (isLyricsMode) 0.84f else 0.78f)
+            .fillMaxWidth(if (isLyricsMode) 0.86f else 0.78f)
             .animateContentSize(animationSpec = LiquidMotion.iosSheet())
             .shadow(
                 elevation = 24.dp,
                 shape = plaqueShape,
-                spotColor = Color.Black.copy(alpha = 0.75f),
-                ambientColor = Color.Black.copy(alpha = 0.60f)
+                spotColor = Color.Black.copy(alpha = 0.70f),
+                ambientColor = Color.Black.copy(alpha = 0.50f)
             )
             .clip(plaqueShape)
-            .background(Color(0xFF0E111C).copy(alpha = 0.26f))
+            .background(palette.dominantDark.copy(alpha = if (darkTone) 0.58f else 0.54f))
             .background(
-                brush = Brush.linearGradient(
+                brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = if (darkTone) 0.16f else 0.22f),
-                        Color.White.copy(alpha = 0.06f),
-                        Color.White.copy(alpha = if (darkTone) 0.10f else 0.14f)
+                        Color.White.copy(alpha = if (darkTone) 0.14f else 0.18f),
+                        Color.White.copy(alpha = 0.05f),
+                        Color.White.copy(alpha = if (darkTone) 0.09f else 0.13f)
                     )
                 )
             )
-            // Specular Corner Catch-Lights & Double-Refraction Rim
+            // Signature 1px crisp specular Liquid Glass rim
             .drawWithContent {
                 drawContent()
-                val cr = CornerRadius(26.dp.toPx(), 26.dp.toPx())
+                val cr = CornerRadius(22.dp.toPx(), 22.dp.toPx())
                 drawRoundRect(
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.68f),
-                            Color.White.copy(alpha = 0.24f),
-                            Color.White.copy(alpha = 0.55f)
+                            Color.White.copy(alpha = 0.58f),
+                            Color.White.copy(alpha = 0.22f),
+                            Color.White.copy(alpha = 0.42f)
                         )
                     ),
                     cornerRadius = cr,
-                    style = Stroke(width = 1.25.dp.toPx())
-                )
-                // Bright top-left specular catch-light
-                drawRoundRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.85f), Color.Transparent),
-                        center = Offset(size.width * 0.25f, 0f),
-                        radius = size.width * 0.42f
-                    ),
-                    cornerRadius = cr,
-                    style = Stroke(width = 2.4.dp.toPx())
-                )
-                // Bright bottom-right specular catch-light
-                drawRoundRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.78f), Color.Transparent),
-                        center = Offset(size.width * 0.65f, size.height),
-                        radius = size.width * 0.38f
-                    ),
-                    cornerRadius = cr,
-                    style = Stroke(width = 2.4.dp.toPx())
+                    style = Stroke(width = 1.dp.toPx())
                 )
             }
-            .padding(if (isLyricsMode) 15.dp else 14.dp)
+            .padding(horizontal = 16.dp, vertical = 16.dp)
     ) {
         if (isLyricsMode && selectedLyrics.isNotEmpty()) {
-            // Mode 2: Apple Lyrics Liquid Glass Card (Image C)
+            // Exact Reference Screenshot 1 ("Snooze / SZA") Liquid Glass Lyric Card
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -983,40 +945,91 @@ private fun ShareStudioCenterPlaque(
                         coverBitmap = coverBitmap,
                         bigCoverUrl = bigCoverUrl,
                         cornerRadius = 10.dp,
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(48.dp)
                     )
 
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = track.title,
-                            color = Color.White,
-                            fontSize = 13.5.sp,
-                            fontFamily = if (isTitlePersian) StoryVazirmatnFontFamily else StoryIosSansFontFamily,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = track.title,
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontFamily = if (isTitlePersian) StoryVazirmatnFontFamily else StoryIosSansFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            // Subtle frosted explicit/Aura badge matching Screenshot 1
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(Color.White.copy(alpha = 0.58f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "A",
+                                    color = Color(0xFF0E1622),
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.height(1.dp))
                         Text(
                             text = track.artist,
-                            color = Color.White.copy(alpha = 0.74f),
-                            fontSize = 10.5.sp,
+                            color = Color.White.copy(alpha = 0.66f),
+                            fontSize = 11.5.sp,
                             fontFamily = if (isArtistPersian) StoryVazirmatnFontFamily else StoryIosSansFontFamily,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+
+                    // Two subtle frosted circular accent emblems matching Screenshot 1 (Star & More)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .border(0.7.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.StarOutline,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.88f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .border(0.7.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreHoriz,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.88f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(11.dp))
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(0.8.dp)
-                        .background(Color.White.copy(alpha = 0.18f))
-                )
+                Spacer(modifier = Modifier.height(18.dp))
 
                 val formattedQuote = remember(selectedLyrics) { selectedLyrics.joinToString("\n") }
                 val isQuotePersian = remember(formattedQuote) { isPersianStoryText(formattedQuote) }
@@ -1024,27 +1037,27 @@ private fun ShareStudioCenterPlaque(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 148.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .heightIn(min = 128.dp)
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable(onClick = onTapLyricsToEdit)
-                        .padding(vertical = 22.dp, horizontal = 4.dp)
+                        .padding(vertical = 4.dp)
                         .testTag("share_lyrics_tap_edit"),
-                    contentAlignment = Alignment.Center
+                    contentAlignment = if (isQuotePersian) Alignment.CenterEnd else Alignment.CenterStart
                 ) {
                     Text(
                         text = formattedQuote,
                         color = Color.White,
-                        fontSize = if (isQuotePersian) 16.5.sp else 15.5.sp,
+                        fontSize = if (isQuotePersian) 17.sp else 18.sp,
                         fontFamily = if (isQuotePersian) StoryVazirmatnFontFamily else StoryIosSansFontFamily,
                         fontWeight = FontWeight.Bold,
-                        lineHeight = if (isQuotePersian) 27.sp else 23.sp,
-                        textAlign = TextAlign.Center,
+                        lineHeight = if (isQuotePersian) 28.sp else 25.sp,
+                        textAlign = if (isQuotePersian) TextAlign.Right else TextAlign.Left,
                         style = TextStyle(
                             textDirection = if (isQuotePersian) TextDirection.Rtl else TextDirection.Ltr,
                             shadow = Shadow(
-                                color = Color.Black.copy(alpha = 0.55f),
-                                offset = Offset(0f, 2f),
-                                blurRadius = 8f
+                                color = Color.Black.copy(alpha = 0.35f),
+                                offset = Offset(0f, 1.5f),
+                                blurRadius = 6f
                             )
                         ),
                         modifier = Modifier.fillMaxWidth()

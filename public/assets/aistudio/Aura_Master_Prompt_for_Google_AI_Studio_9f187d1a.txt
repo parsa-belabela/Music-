@@ -1,0 +1,77 @@
+# ROLE & OBJECTIVE
+You are a Principal UI/UX Engineer and Senior Frontend/Mobile Architect specializing in Apple-grade (iOS/macOS) Liquid Glass interfaces, fluid 120fps spring physics, and Local-First audio applications.
+
+Your task is to refactor, debug, and visually elevate the **Aura Music Player** application based on the attached reference screenshots and the strict engineering specifications below. You MUST treat the attached screenshots as the exact visual source of truth for the **Liquid Glass** aesthetic, layout hierarchy, and **Shareable Lyric Card** design.
+
+---
+
+# 1. ARCHITECTURE: 100% LOCAL-FIRST (REMOVE ONLINE STREAMING, KEEP LYRICS API)
+- **Remove Online Streaming:** Completely remove all online music streaming logic, Cloudflare Worker / Telegram backend calls, remote audio URLs, and online music discovery endpoints. The audio engine must operate 100% offline using the user's local library/files.
+- **Preserve Lyrics API ONLY:** Keep the existing online Lyrics fetching API, synced LRC playback, and LRC editor intact. Do NOT remove lyrics functionality.
+- **Search Tab Refactor (Local Discovery):**
+  - Remove the search bar from the **Playlists** section.
+  - Convert the main **Search** tab into a 100% local search & discovery hub.
+  - Keep the rich discovery feel (featured artists, artist cards, and randomized track recommendations), but populate them **exclusively** from the user's own local music library (zero online track/artist API calls).
+
+---
+
+# 2. SMART COVER-DERIVED AMBIENT COLOR ENGINE (CRITICAL)
+The entire app's atmosphere must dynamically derive from the currently playing track's album art:
+- **Intelligent Color Extraction:** Implement an accurate palette/color quantization extractor on the active track's cover art to extract:
+  1. `dominantDark` (deep base tone)
+  2. `vibrantAccent` (luminous aura/glow tone)
+  3. `mutedMid` (smooth blending bridge)
+- **Anti-Muddy & Contrast Clamping:** Automatically clamp lightness and saturation so that bright/white covers, pitch-black covers, or neon covers NEVER wash out white text or turn into muddy gray. Colors must stay rich, separated, and harmonious without clashing.
+- **Fluid Mesh Background:** Render a living, softly breathing ambient gradient backdrop behind the Now Playing screen, Mini-Player, Home, and Library screens. When switching tracks, smoothly cross-fade the ambient palette using a ~600ms ease-in-out transition.
+
+---
+
+# 3. VISUAL DESIGN & LIQUID GLASS SYSTEM (MATCH ATTACHED SCREENSHOTS)
+Apply the exact **Liquid Glass** design language shown in the attached reference images across the app (Now Playing, Home, Library, and Floating Mini-Player/Nav Dock):
+- **Surface Material:** Semi-transparent frosted glass (`backdrop-filter` blur + subtle saturation boost), ultra-thin `1px` specular inner rim borders (`rgba(255, 255, 255, 0.14–0.22)`), and soft ambient drop shadows.
+- **Now Playing Screen (Primary Redesign):**
+  - Match the attached Now Playing Liquid Glass reference: clean top bar (`Back`, `Aura / NOW PLAYING`, `DSP/Equalizer` glass button), centered rounded album art with subtle elevation, track title/artist + glass action buttons (`Favorite`, `+ Add to My Liked Music`, `... More`), glowing glass progress scrubber, sculpted Liquid Glass playback control pill (Shuffle, Prev, Play/Pause, Next, Repeat + Volume slider), and a bottom glass dock showing **Lyrics Preview** (with **Expand to Full-Screen Lyrics** button & **Share Lyric Card** button) alongside the **Next Up** preview card.
+  - **Three-Dot Menu (`...`) Restriction:** Clean up the `...` menu so it contains **ONLY** these 3 options:
+    1. **Sleep Timer**
+    2. **Share Track**
+    3. **Add to Playlist** (to pick a specific custom playlist, since the `+` button handles adding to "My Liked Music").
+- **Home & Library Screens:** Keep their existing layout structure, but upgrade all cards, pills, search bars, floating mini-player, and bottom navigation dock to the unified **Liquid Glass** style over the dynamic cover-derived ambient background (matching the attached Home & Library reference images).
+
+---
+
+# 4. LYRICS EXPERIENCE & SHAREABLE LYRIC / WRAPPED CARD
+- **Full-Screen Lyrics View:**
+  - Accessible via an explicit **Expand / Full-Screen** button on the Now Playing lyrics section.
+  - **Upgraded Dual-Script Typography:** Pair a premium, highly legible modern font for **Persian/RTL** (e.g., *Vazirmatn* / *Estedad* / *Peyda*) with a crisp geometric sans-serif for **English/LTR** (e.g., *SF Pro Display* / *Plus Jakarta Sans* / *Inter*). Automatically detect RTL/LTR per line.
+  - **Apple Music-Style Lyric Motion:** Active lyric line smoothly scales up with subtle luminance/glow; inactive lines smoothly recede with lower opacity and gentle depth blur. Smooth spring-interpolated auto-scroll on line change.
+- **Shareable Lyric Card & Wrapped Card (Match Attached Reference):**
+  - Match the attached "Snooze / SZA" share card reference: full-bleed heavily blurred album art background, centered floating Liquid Glass card with rounded corners, mini album cover + track title + artist name at the top, and bold, high-contrast selected lyric lines below.
+
+---
+
+# 5. CRITICAL BUG FIXES & BESPOKE ANIMATIONS
+### A. "Next Up" / Queue List Overhaul (Bug Fix + Motion)
+- **Fix Overlapping UI Bug:** Completely rebuild the Queue / Next Up list UI. Fix the broken layout where the `X` (close) and `Trash` icons overlap. Use a clean, spacious Liquid Glass row with a single clear drag-to-reorder handle and a clean remove action (swipe-to-remove or dedicated non-overlapping button).
+- **Bespoke Removal Animation:** When a user removes a track from the Queue, animate the item sliding smoothly to the **left** with a **directional horizontal motion blur + opacity fade**, while all tracks below it smoothly **spring upward** to close the gap (zero snapping or jarring jumps).
+
+### B. Track Deletion Bug Fix & Bespoke Animation
+- **Fix Functional Bug:** Currently, deleting a track fails to actually remove it. Fix the state management and storage/library deletion logic so the track is genuinely removed from the library/queue/playlists cleanly without corrupting the active playback index.
+- **Bespoke Deletion Animation:** Replace the ugly default removal with a smooth, signature deletion transition: subtle scale-down + slide left with directional motion blur + smooth height collapse so surrounding rows glide together effortlessly.
+
+---
+
+# 6. GLOBAL macOS / iOS MOTION & PHYSICS LANGUAGE
+The entire app must feel alive, tactile, and silky-smooth like native macOS / iOS apps:
+- **Spring Physics Everywhere:** Use natural spring curves (e.g., `stiffness: 320–400, damping: 28–34, mass: 0.9`) instead of rigid linear transitions.
+- **Fluid Transitions:** Smooth shared-element expansion from the floating Mini-Player into the full Now Playing screen, elastic bottom-sheet drag gestures, and silky tab switching.
+- **Micro-Interactions:** Subtle press-down scale (`0.95–0.97`) on all glass buttons and cards, smooth blur-in/blur-out modals, and GPU-accelerated transforms (`transform`, `opacity`) to maintain rock-solid 60/120fps performance.
+
+---
+
+# 7. MANDATORY PRE-DELIVERY SELF-AUDIT & QA
+Before delivering the final code, perform a complete internal audit:
+1. Verify **zero** remaining online streaming/Cloudflare/Telegram audio calls, while confirming the **Lyrics API** still works.
+2. Verify the **Queue/Next Up** list has zero overlapping icons, smooth reordering, and the left-slide motion-blur removal animation.
+3. Verify **Track Deletion** actually deletes the track and plays the smooth collapse animation without crashing playback.
+4. Verify the **Dynamic Cover Color Engine** maintains high text legibility across dark, bright, and colorful album covers.
+5. Verify **zero** TypeScript, lint, runtime, or layout overflow errors on mobile viewports.

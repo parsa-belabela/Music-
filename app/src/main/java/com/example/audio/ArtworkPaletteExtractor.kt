@@ -18,21 +18,29 @@ import com.example.ui.components.GenerativeArtworkTheme
 import java.io.File
 import kotlin.math.sqrt
 
+/**
+ * Smart Cover-Derived Ambient Color Palette with strict anti-muddy & contrast clamping.
+ * Exposes both semantic Liquid Glass roles (`dominantDark`, `vibrantAccent`, `mutedMid`)
+ * and backward-compatible aliases (`primary`, `secondary`, `accent`, `haloGlow`, `deepAtmosphere`, `richBlack`).
+ */
 @Immutable
 data class AmbientPalette(
-    val primary: Color = Color(0xFF7C4DFF),
-    val secondary: Color = Color(0xFF00E5FF),
-    val haloGlow: Color = Color(0xFF651FFF),
-    val accent: Color = Color(0xFF00E676),
-    val deepAtmosphere: Color = Color(0xFF07070E),
-    val richBlack: Color = Color(0xFF07080E),
+    val primary: Color = Color(0xFF1E8E7A),
+    val secondary: Color = Color(0xFF145E63),
+    val haloGlow: Color = Color(0xFF22A08B),
+    val accent: Color = Color(0xFF38BDF8),
+    val deepAtmosphere: Color = Color(0xFF071A1C),
+    val richBlack: Color = Color(0xFF050B0E),
+    val dominantDark: Color = Color(0xFF082022),
+    val vibrantAccent: Color = Color(0xFF28B59B),
+    val mutedMid: Color = Color(0xFF154E54),
     val isLightLuminance: Boolean = false,
     val isMonochrome: Boolean = false
 )
 
 object ArtworkPaletteExtractor {
 
-    private val paletteCache = LruCache<String, AmbientPalette>(100)
+    private val paletteCache = LruCache<String, AmbientPalette>(120)
 
     fun extract(
         track: Track?,
@@ -46,44 +54,32 @@ object ArtworkPaletteExtractor {
         val cacheKey = "${track.id}_${track.artworkUri ?: "embedded"}_${track.uri.hashCode()}"
         paletteCache.get(cacheKey)?.let { return it }
 
-        // بارگذاری ۳ مرحله‌ای کاور آهنگ (URI مستقیم -> Thumbnail سیستم -> کاور داخل فایل MP3)
-        val bitmap = loadTrackBitmapRobust(context, track)
+        val bitmap = loadTrackBitmapLocalOnly(context, track)
         val palette = if (bitmap != null) {
-            extractDominantPaletteFromBitmap(bitmap)
+            extractSmartClampedPalette(bitmap)
         } else {
             val gen = GenerativeArtworkTheme.getThemeForTrack(track.title, track.artist, track.id)
-            AmbientPalette(
-                primary = gen.primary,
-                secondary = gen.secondary,
-                haloGlow = gen.primary.copy(alpha = 0.85f),
-                accent = gen.tertiary,
-                deepAtmosphere = gen.deep,
-                richBlack = Color(0xFF060710),
-                isLightLuminance = false,
-                isMonochrome = false
-            )
+            buildClampedPalette(gen.primary, gen.secondary, gen.tertiary, isMonochrome = false)
         }
 
         paletteCache.put(cacheKey, palette)
         return palette
     }
 
-    private fun loadTrackBitmapRobust(context: Context?, track: Track): Bitmap? {
+    /**
+     * 100% Local-First artwork loader: reads local ContentProvider URIs, local file paths,
+     * or embedded ID3 album artwork bytes directly from the audio file. Never touches the network.
+     */
+    private fun loadTrackBitmapLocalOnly(context: Context?, track: Track): Bitmap? {
         if (context == null) return null
         val options = BitmapFactory.Options().apply {
             inSampleSize = 4
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
 
-        // مرحله ۱: تلاش برای خواندن از artworkUri
         val artworkUriStr = track.artworkUri
-        if (!artworkUriStr.isNullOrBlank()) {
+        if (!artworkUriStr.isNullOrBlank() && !artworkUriStr.startsWith("http://") && !artworkUriStr.startsWith("https://")) {
             try {
-                if (artworkUriStr.startsWith("http://") || artworkUriStr.startsWith("https://")) {
-                    com.example.OnlineMusicRepository.loadCoverBitmapBlocking(artworkUriStr)?.let {
-                        return ensureSoftwareBitmap(it)
-                    }
-                }
                 val uri = Uri.parse(artworkUriStr)
                 when (uri.scheme) {
                     "content" -> {
@@ -122,7 +118,7 @@ object ArtworkPaletteExtractor {
             } catch (_: Exception) {}
         }
 
-        // مرحله ۲: استخراج مستقیم کاورِ جاسازی‌شده (Embedded ID3 Artwork) از داخل فایل صوتی
+        // Embedded ID3 artwork from the local audio file
         if (track.uri.isNotBlank() && !track.isDemo && !track.uri.startsWith("http")) {
             val retriever = MediaMetadataRetriever()
             try {
@@ -157,7 +153,7 @@ object ArtworkPaletteExtractor {
         }
     }
 
-    private fun extractDominantPaletteFromBitmap(rawBitmap: Bitmap): AmbientPalette {
+    private fun extractSmartClampedPalette(rawBitmap: Bitmap): AmbientPalette {
         return try {
             val softwareBmp = ensureSoftwareBitmap(rawBitmap)
             val scaled = Bitmap.createScaledBitmap(softwareBmp, 64, 64, true)
@@ -175,6 +171,7 @@ object ArtworkPaletteExtractor {
 
             var colorfulPixels = 0
             var validPixels = 0
+            var brightPixels = 0
 
             for (pixel in pixels) {
                 val alpha = (pixel ushr 24) and 0xFF
@@ -185,12 +182,13 @@ object ArtworkPaletteExtractor {
                 val sat = hsv[1]
                 val value = hsv[2]
 
-                if (value < 0.12f) continue
+                if (value > 0.84f) brightPixels++
+                if (value < 0.09f) continue
                 validPixels++
-                if (sat >= 0.18f) colorfulPixels++
+                if (sat >= 0.16f) colorfulPixels++
 
-                // نادیده گرفتن سیاهی مطلق و سفیدی مطلقِ حاشیه کاورها در صورت وجود رنگ
-                if (sat < 0.12f && value > 0.90f) continue
+                // Skip washed-out white borders when chromatic content exists
+                if (sat < 0.11f && value > 0.88f) continue
 
                 val hueBin = (hue / 15f).toInt().coerceIn(0, 23)
                 val satBin = (sat * 3.99f).toInt().coerceIn(0, 3)
@@ -198,32 +196,31 @@ object ArtworkPaletteExtractor {
                 val key = (hueBin shl 4) or (satBin shl 2) or valBin
 
                 colorBuckets[key] = (colorBuckets[key] ?: 0) + 1
-                // وزن‌دهی بالا به رنگ‌های زنده و اشباع‌شده‌ی کاور
-                val vibrancyWeight = (sat * 1.6f + 0.2f) * (value * 1.2f)
+                // Penalize muddy brown/olive mid-desaturated ranges slightly, reward clean hues
+                val muddyPenalty = if (hue in 24f..58f && sat in 0.18f..0.48f && value in 0.22f..0.52f) 0.55f else 1.0f
+                val vibrancyWeight = (sat * 1.65f + 0.18f) * (value * 1.15f + 0.1f) * muddyPenalty
                 colorVibrancy[key] = (colorVibrancy[key] ?: 0f) + vibrancyWeight
 
                 if (vibrancyWeight > (bucketBestScore[key] ?: -1f)) {
                     bucketBestScore[key] = vibrancyWeight
-                    val boostedHsv = floatArrayOf(
-                        hue,
-                        (sat * 1.25f + 0.15f).coerceIn(0.60f, 1.0f),
-                        (value * 1.20f + 0.15f).coerceIn(0.82f, 1.0f)
-                    )
-                    bucketBestColor[key] = Color(android.graphics.Color.HSVToColor(boostedHsv))
+                    bucketBestColor[key] = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value)))
                 }
             }
 
-            // اگر کاور واقعاً سیاه‌وسفید (Monochrome) بود
-            val isMonochrome = validPixels > 0 && (colorfulPixels.toFloat() / validPixels.toFloat() < 0.12f)
+            // Pitch-black or pure monochrome cover -> refined deep midnight slate + emerald-cyan mist
+            val isMonochrome = validPixels == 0 || (colorfulPixels.toFloat() / validPixels.toFloat() < 0.10f)
             if (isMonochrome || colorBuckets.isEmpty()) {
                 return AmbientPalette(
-                    primary = Color(0xFFE2E8F0),
-                    secondary = Color(0xFF94A3B8),
-                    haloGlow = Color(0xCCCBD5E1),
-                    accent = Color(0xFFFFFFFF),
-                    deepAtmosphere = Color(0xFF0A0D16),
-                    richBlack = Color(0xFF040509),
-                    isLightLuminance = false,
+                    primary = Color(0xFF2B6F77),
+                    secondary = Color(0xFF1A3A4A),
+                    haloGlow = Color(0xFF3FA0A8),
+                    accent = Color(0xFF7DD3FC),
+                    deepAtmosphere = Color(0xFF0A141A),
+                    richBlack = Color(0xFF050A0E),
+                    dominantDark = Color(0xFF0B1820),
+                    vibrantAccent = Color(0xFF3698A2),
+                    mutedMid = Color(0xFF193C47),
+                    isLightLuminance = brightPixels > pixels.size * 0.6f,
                     isMonochrome = true
                 )
             }
@@ -231,42 +228,26 @@ object ArtworkPaletteExtractor {
             val rankedKeys = colorBuckets.keys.sortedByDescending { key ->
                 val count = colorBuckets[key] ?: 1
                 val vib = colorVibrancy[key] ?: 0f
-                count * 0.45f + vib * 2.2f
+                count * 0.42f + vib * 2.35f
             }
 
             val pickedColors = mutableListOf<Color>()
             for (key in rankedKeys) {
                 val candidate = bucketBestColor[key] ?: continue
-                if (pickedColors.isEmpty() || pickedColors.none { colorDistance(it, candidate) < 48.0 }) {
+                if (pickedColors.isEmpty() || pickedColors.none { colorDistance(it, candidate) < 46.0 }) {
                     pickedColors.add(candidate)
                     if (pickedColors.size >= 3) break
                 }
             }
 
-            val rawPrimary = pickedColors.getOrNull(0) ?: Color(0xFF8B5CF6)
-            val rawSecondary = pickedColors.getOrNull(1) ?: shiftHue(rawPrimary, 38f)
-            val rawAccent = pickedColors.getOrNull(2) ?: shiftHue(rawPrimary, -42f)
+            val rawPrimary = pickedColors.getOrNull(0) ?: Color(0xFF1E8E7A)
+            val rawSecondary = pickedColors.getOrNull(1) ?: shiftHue(rawPrimary, 32f)
+            val rawAccent = pickedColors.getOrNull(2) ?: shiftHue(rawPrimary, -34f)
 
-            val primary = enhanceCinematicVibrance(rawPrimary, boostSat = 1.30f, boostVal = 1.22f)
-            val secondary = enhanceCinematicVibrance(rawSecondary, boostSat = 1.25f, boostVal = 1.20f)
-            val accent = enhanceCinematicVibrance(rawAccent, boostSat = 1.35f, boostVal = 1.28f)
-
-            val deepHsv = FloatArray(3)
-            android.graphics.Color.colorToHSV(primary.toArgb(), deepHsv)
-            val deepAtmosphere = Color(
-                android.graphics.Color.HSVToColor(floatArrayOf(deepHsv[0], 0.80f, 0.12f))
-            )
-
-            val luminance = 0.299f * primary.red + 0.587f * primary.green + 0.114f * primary.blue
-
-            AmbientPalette(
-                primary = primary,
-                secondary = secondary,
-                haloGlow = primary.copy(alpha = 0.88f),
-                accent = accent,
-                deepAtmosphere = deepAtmosphere,
-                richBlack = Color(0xFF05060C),
-                isLightLuminance = luminance > 0.65f,
+            buildClampedPalette(
+                rawPrimary = rawPrimary,
+                rawSecondary = rawSecondary,
+                rawAccent = rawAccent,
                 isMonochrome = false
             )
         } catch (_: Exception) {
@@ -274,20 +255,100 @@ object ArtworkPaletteExtractor {
         }
     }
 
+    /**
+     * Anti-Muddy & Strict Contrast Clamping:
+     * - `dominantDark`: rich low-value anchor (V: 0.11..0.20, S: 0.45..0.78) so white text always passes AAA contrast.
+     * - `mutedMid`: balanced glass-backing midtone (V: 0.28..0.44, S: 0.42..0.72) that never turns grey/muddy.
+     * - `vibrantAccent`: controlled luminous accent (V: 0.62..0.82, S: 0.52..0.86) — never garish neon or washed-out white.
+     */
+    private fun buildClampedPalette(
+        rawPrimary: Color,
+        rawSecondary: Color,
+        rawAccent: Color,
+        isMonochrome: Boolean
+    ): AmbientPalette {
+        val pHsv = FloatArray(3).also { android.graphics.Color.colorToHSV(rawPrimary.toArgb(), it) }
+        val sHsv = FloatArray(3).also { android.graphics.Color.colorToHSV(rawSecondary.toArgb(), it) }
+        val aHsv = FloatArray(3).also { android.graphics.Color.colorToHSV(rawAccent.toArgb(), it) }
+
+        // Avoid muddy brown/yellow washes by subtly cooling hue if low-val yellow/olive
+        fun cleanHue(h: Float, s: Float): Float {
+            return if (h in 34f..56f && s < 0.55f) (h - 10f).coerceAtLeast(18f) else h
+        }
+
+        val primaryHue = cleanHue(pHsv[0], pHsv[1])
+        val secondaryHue = cleanHue(sHsv[0], sHsv[1])
+        val accentHue = cleanHue(aHsv[0], aHsv[1])
+
+        val dominantDark = Color(
+            android.graphics.Color.HSVToColor(
+                floatArrayOf(
+                    primaryHue,
+                    pHsv[1].coerceIn(0.46f, 0.78f),
+                    pHsv[2].coerceIn(0.12f, 0.21f)
+                )
+            )
+        )
+
+        val mutedMid = Color(
+            android.graphics.Color.HSVToColor(
+                floatArrayOf(
+                    secondaryHue,
+                    sHsv[1].coerceIn(0.42f, 0.72f),
+                    sHsv[2].coerceIn(0.28f, 0.44f)
+                )
+            )
+        )
+
+        val vibrantAccent = Color(
+            android.graphics.Color.HSVToColor(
+                floatArrayOf(
+                    primaryHue,
+                    pHsv[1].coerceIn(0.52f, 0.84f),
+                    pHsv[2].coerceIn(0.62f, 0.82f)
+                )
+            )
+        )
+
+        val accentHighlight = Color(
+            android.graphics.Color.HSVToColor(
+                floatArrayOf(
+                    accentHue,
+                    aHsv[1].coerceIn(0.48f, 0.82f),
+                    aHsv[2].coerceIn(0.66f, 0.86f)
+                )
+            )
+        )
+
+        val richBlack = Color(
+            android.graphics.Color.HSVToColor(
+                floatArrayOf(primaryHue, 0.52f, 0.07f)
+            )
+        )
+
+        val luminance = 0.299f * vibrantAccent.red + 0.587f * vibrantAccent.green + 0.114f * vibrantAccent.blue
+
+        return AmbientPalette(
+            primary = vibrantAccent,
+            secondary = mutedMid,
+            haloGlow = vibrantAccent.copy(alpha = 0.85f),
+            accent = accentHighlight,
+            deepAtmosphere = dominantDark,
+            richBlack = richBlack,
+            dominantDark = dominantDark,
+            vibrantAccent = vibrantAccent,
+            mutedMid = mutedMid,
+            isLightLuminance = luminance > 0.70f,
+            isMonochrome = isMonochrome
+        )
+    }
+
     private fun shiftHue(color: Color, deltaDegrees: Float): Color {
         val hsv = FloatArray(3)
         android.graphics.Color.colorToHSV(color.toArgb(), hsv)
         hsv[0] = (hsv[0] + deltaDegrees + 360f) % 360f
-        hsv[1] = hsv[1].coerceIn(0.65f, 1f)
-        hsv[2] = hsv[2].coerceIn(0.85f, 1f)
-        return Color(android.graphics.Color.HSVToColor(hsv))
-    }
-
-    private fun enhanceCinematicVibrance(color: Color, boostSat: Float, boostVal: Float): Color {
-        val hsv = FloatArray(3)
-        android.graphics.Color.colorToHSV(color.toArgb(), hsv)
-        hsv[1] = (hsv[1] * boostSat).coerceIn(0.55f, 1.0f)
-        hsv[2] = (hsv[2] * boostVal).coerceIn(0.78f, 1.0f)
+        hsv[1] = hsv[1].coerceIn(0.55f, 0.85f)
+        hsv[2] = hsv[2].coerceIn(0.55f, 0.82f)
         return Color(android.graphics.Color.HSVToColor(hsv))
     }
 
@@ -298,14 +359,20 @@ object ArtworkPaletteExtractor {
         return sqrt((r * r + g * g + b * b).toDouble())
     }
 
+    /**
+     * Signature Aura Liquid Glass default palette (deep emerald-teal aurora matching reference aesthetic)
+     */
     fun getDefaultPalette(theme: AppTheme = AppTheme.PURE_LIQUID_GLASS): AmbientPalette {
         return AmbientPalette(
-            primary = Color(0xFF8B5CF6),
-            secondary = Color(0xFF00E5FF),
-            haloGlow = Color(0xCC8B5CF6),
+            primary = Color(0xFF28B59B),
+            secondary = Color(0xFF154E54),
+            haloGlow = Color(0xCC28B59B),
             accent = Color(0xFF38BDF8),
-            deepAtmosphere = Color(0xFF070914),
-            richBlack = Color(0xFF04050A)
+            deepAtmosphere = Color(0xFF071D20),
+            richBlack = Color(0xFF050E12),
+            dominantDark = Color(0xFF082124),
+            vibrantAccent = Color(0xFF28B59B),
+            mutedMid = Color(0xFF154E54)
         )
     }
 }

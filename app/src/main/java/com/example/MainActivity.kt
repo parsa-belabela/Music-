@@ -86,15 +86,10 @@ class MainActivity : ComponentActivity() {
                 // Ensure base layout direction is LTR for audio controls and sliders,
                 // while individual text items and list rows handle localized text flow.
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    AuraStartupPreloaderWrapper(
-                        localTracks = allTracks,
-                        isPersian = appSettings.language == AppLanguage.PERSIAN
-                    ) {
-                        MainScreen(
-                            viewModel = viewModel,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
+                    MainScreen(
+                        viewModel = viewModel,
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
             }
         }

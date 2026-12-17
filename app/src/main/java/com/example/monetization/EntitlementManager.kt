@@ -236,12 +236,12 @@ class EntitlementManager(private val context: Context) {
     val remainingRequestsToday: StateFlow<Int> = _globalRemainingRequestsToday.asStateFlow()
 
     companion object {
-        const val CLOUDFLARE_WORKER_URL = "https://alubm.parsaghorbani8861.workers.dev"
-        const val WORKER_BASE_URL = "https://alubm.parsaghorbani8861.workers.dev"
+        const val CLOUDFLARE_WORKER_URL = ""
+        const val WORKER_BASE_URL = ""
 
         private const val KEY_IS_VIP = "is_vip_active"
         private const val KEY_PROMO_UNLOCKED = "is_promo_57589188_unlocked"
-        private const val KEY_WORKER_URL = "cloudflare_worker_url"
+        private const val KEY_WORKER_URL = "local_config_url"
         private const val KEY_REQ_DATE = "song_req_date"
         private const val KEY_REQ_COUNT = "song_req_count"
 
@@ -332,10 +332,7 @@ class EntitlementManager(private val context: Context) {
             _isVip.value = true
             _globalActivePlan.value = SubscriptionPlan.VIP_LIFETIME
         }
-        // Set the explicit worker URL as requested
-        setWorkerBaseUrl("https://alubm.parsaghorbani8861.workers.dev/")
         refreshDailyRequestQuota()
-        syncWithCloudflare()
     }
 
     fun isPromoUnlocked(): Boolean {
@@ -363,19 +360,10 @@ class EntitlementManager(private val context: Context) {
 
     fun getHardwareDeviceId(): String = getDeviceId()
 
-    fun getWorkerBaseUrl(fallbackUrl: String = ""): String {
-        val saved = prefs.getString(KEY_WORKER_URL, null)?.trimEnd('/')
-        if (!saved.isNullOrBlank() && saved.startsWith("http")) return saved
-        val cleanFallback = fallbackUrl.trimEnd('/')
-        if (cleanFallback.isNotBlank()) return cleanFallback
-        return "https://alubm.parsaghorbani8861.workers.dev" // Default to user's URL
-    }
+    fun getWorkerBaseUrl(fallbackUrl: String = ""): String = ""
 
     fun setWorkerBaseUrl(url: String) {
-        val clean = url.trim().trimEnd('/')
-        if (clean.startsWith("http")) {
-            prefs.edit().putString(KEY_WORKER_URL, clean).apply()
-        }
+        // 100% Local-First: external worker endpoints disabled
     }
 
     fun normalizeDigits(input: String): String {
@@ -420,17 +408,6 @@ class EntitlementManager(private val context: Context) {
         _serverConfig.value = _serverConfig.value.copy(isVip = true)
 
         scope.launch {
-            _purchaseState.value = VipPurchaseState.Connecting("در حال ثبت اشتراک ویژه در سرور کلودفلر...")
-            if (workerUrl.isNotBlank()) setWorkerBaseUrl(workerUrl)
-
-            // ۲. ارسال به مسیر /vip-verify و /vip-config کلودفلر برای ثبت در جدول vip_users دیتابیس D1
-            val baseUrl = getWorkerBaseUrl(workerUrl)
-            if (baseUrl.startsWith("http")) {
-                withTimeoutOrNull(6000L) {
-                    sendPromoVerifyToCloudflare(baseUrl, getDeviceId(), cleanCode)
-                }
-            }
-
             _purchaseState.value = VipPurchaseState.Success("✅ اشتراک پریمیوم مادام‌العمر با موفقیت فعال شد!")
             onSuccess()
         }
@@ -446,98 +423,13 @@ class EntitlementManager(private val context: Context) {
         return true
     }
 
-    private suspend fun sendPromoVerifyToCloudflare(baseUrl: String, deviceId: String, promoCode: String): Boolean =
-        withContext(Dispatchers.IO) {
-            try {
-                val url = URL("${baseUrl.trimEnd('/')}/vip-verify")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 5000
-                    readTimeout = 5000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                    setRequestProperty("X-Device-Id", deviceId)
-                }
+    private suspend fun sendPromoVerifyToCloudflare(baseUrl: String, deviceId: String, promoCode: String): Boolean = true
 
-                val payload = JSONObject().apply {
-                    put("deviceId", deviceId)
-                    put("promoCode", promoCode)
-                    put("code", promoCode)
-                    put("purchaseToken", "PROMO_${promoCode}_$deviceId")
-                    put("sku", DEFAULT_SKU)
-                }
-
-                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                    writer.write(payload.toString())
-                    writer.flush()
-                }
-
-                val code = conn.responseCode
-                code in 200..299
-            } catch (e: Exception) {
-                false
-            }
-        }
-
-    /**
-     * همگام‌سازی وضعیت اشتراک و قیمت (۷۵,۰۰۰ تومان) با مسیر /vip-config کلودفلر
-     */
     fun syncWithCloudflare(workerUrl: String = "") {
-        scope.launch {
-            if (workerUrl.isNotBlank()) setWorkerBaseUrl(workerUrl)
-            val baseUrl = getWorkerBaseUrl(workerUrl)
-            if (!baseUrl.startsWith("http")) return@launch
-
-            val deviceId = getDeviceId()
-            val localPromoActive = prefs.getBoolean(KEY_PROMO_UNLOCKED, false) || prefs.getBoolean(KEY_IS_VIP, false)
-            if (localPromoActive) {
-                _isVip.value = true
-                _globalActivePlan.value = SubscriptionPlan.VIP_LIFETIME
-            }
-
-            withContext(Dispatchers.IO) {
-                try {
-                    val promoParam = if (localPromoActive) "&promoCode=$MASTER_PROMO_CODE" else ""
-                    val endpoint = "${baseUrl.trimEnd('/')}/vip-config?deviceId=$deviceId$promoParam"
-                    val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        connectTimeout = 6000
-                        readTimeout = 6000
-                        setRequestProperty("X-Device-Id", deviceId)
-                    }
-
-                    if (conn.responseCode in 200..299) {
-                        val text = conn.inputStream.bufferedReader().use { it.readText() }
-                        val json = JSONObject(text)
-
-                        val serverVip = json.optBoolean("isVip", false) || json.optBoolean("vip", false)
-                        val finalVip = serverVip || localPromoActive || _isVip.value
-
-                        _serverConfig.value = VipServerConfig(
-                            salesOpen = json.optBoolean("salesOpen", true),
-                            sku = json.optString("sku", DEFAULT_SKU),
-                            productTitle = json.optString("productTitle", "اشتراک پریمیوم"),
-                            originalPrice = json.optInt("originalPrice", 275000),
-                            discountPrice = json.optInt("discountPrice", 75000),
-                            totalCapacity = json.optInt("totalCapacity", 50),
-                            soldCount = json.optInt("soldCount", 0),
-                            remainingCapacity = json.optInt("remainingCapacity", 50),
-                            bannerText = json.optString("bannerText", _serverConfig.value.bannerText),
-                            isVip = finalVip
-                        )
-
-                        if (finalVip) {
-                            prefs.edit().putBoolean(KEY_IS_VIP, true).apply()
-                            _isVip.value = true
-                            _globalActivePlan.value = SubscriptionPlan.VIP_LIFETIME
-                            // اگر روی گوشی با کد تخفیف VIP بوده ولی سرور هنوز ثبت نکرده، سرور را هم آپدیت کن
-                            if (localPromoActive && !serverVip) {
-                                sendPromoVerifyToCloudflare(baseUrl, deviceId, MASTER_PROMO_CODE)
-                            }
-                        }
-                    }
-                } catch (_: Exception) {}
-            }
+        val localPromoActive = prefs.getBoolean(KEY_PROMO_UNLOCKED, false) || prefs.getBoolean(KEY_IS_VIP, false)
+        if (localPromoActive) {
+            _isVip.value = true
+            _globalActivePlan.value = SubscriptionPlan.VIP_LIFETIME
         }
     }
 
@@ -654,51 +546,7 @@ class EntitlementManager(private val context: Context) {
         songTitle: String,
         artistName: String,
         note: String = ""
-    ): Result<String> = withContext(Dispatchers.IO) {
-        val deviceId = getDeviceId()
-        val baseUrl = getWorkerBaseUrl()
-        try {
-            val url = URL("${baseUrl.trimEnd('/')}/request-song")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                connectTimeout = 10000
-                readTimeout = 10000
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                setRequestProperty("X-Device-Id", deviceId)
-            }
-
-            val payload = JSONObject().apply {
-                put("deviceId", deviceId)
-                put("songTitle", songTitle.trim())
-                put("artistName", artistName.trim())
-                put("note", note.trim())
-            }
-
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
-                it.write(payload.toString())
-            }
-
-            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-            val respText = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
-            val json = JSONObject(respText)
-
-            if (conn.responseCode in 200..299 && (json.optBoolean("ok", false) || json.optBoolean("verified", false))) {
-                val used = prefs.getInt(KEY_REQ_COUNT, 0) + 1
-                prefs.edit().putInt(KEY_REQ_COUNT, used).apply()
-                _globalRemainingRequestsToday.value = (_serverConfig.value.dailyRequestLimit - used).coerceAtLeast(0)
-                return@withContext Result.success(
-                    json.optString("message", "✅ درخواست شما با موفقیت در کانال ثبت شد!")
-                )
-            } else {
-                return@withContext Result.failure(
-                    IllegalStateException(json.optString("message", json.optString("error", "خطا در ثبت درخواست آهنگ.")))
-                )
-            }
-        } catch (e: Exception) {
-            return@withContext Result.failure(Exception("خطا در ارتباط با سرور کلادفلر: ${e.localizedMessage}"))
-        }
-    }
+    ): Result<String> = Result.failure(UnsupportedOperationException("Aura is 100% local-first"))
 
     fun verifyMyketSignatureLocally(signedData: String, signatureBase64: String): Boolean {
         if (signedData.isBlank() || signatureBase64.isBlank()) return false

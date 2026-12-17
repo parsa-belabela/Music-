@@ -111,6 +111,12 @@ interface MusicDao {
     @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId AND trackId = :trackId")
     suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String)
 
+    @Query("DELETE FROM playlist_tracks WHERE trackId = :trackId")
+    suspend fun removeTrackFromAllPlaylists(trackId: String)
+
+    @Query("DELETE FROM playback_events WHERE trackId = :trackId")
+    suspend fun deletePlaybackEventsForTrack(trackId: String)
+
     // Playback Events for Listening Wrapped Analysis
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlaybackEvent(event: PlaybackEvent): Long

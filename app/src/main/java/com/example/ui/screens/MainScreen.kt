@@ -12,7 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -116,7 +115,7 @@ fun MainScreen(
     var achievementItems by remember { mutableStateOf<List<com.example.monetization.AchievementItem>>(emptyList()) }
     val coroutineScope = rememberCoroutineScope()
 
-    var currentTab by remember { mutableStateOf(MainTab.LIBRARY) }
+    var currentTab by remember { mutableStateOf(MainTab.HOME) }
     val tabBackStack = remember { mutableStateListOf<MainTab>() }
     val navigateToTab: (MainTab) -> Unit = { target ->
         if (target != currentTab) {
@@ -128,7 +127,7 @@ fun MainScreen(
     }
     val lang = appSettings.language
     val isFa = lang == AppLanguage.PERSIAN
-    val accentColor = AppleMusicCrimson
+    val accentColor = palette.vibrantAccent
 
     val openAchievementsAction: () -> Unit = {
         coroutineScope.launch {
@@ -173,23 +172,16 @@ fun MainScreen(
         BoxWithConstraints(
             modifier = modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(palette.richBlack)
         ) {
             val isExpandedScreen = maxWidth >= 720.dp
 
-            // Subtle ambient top edge aura over Pure OLED Obsidian (#000000)
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to (if (palette.isMonochrome) AppleMusicCrimson else palette.primary).copy(alpha = 0.09f),
-                                0.28f to Color.Black,
-                                1.0f to Color.Black
-                            )
-                        )
-                    )
+            // Living Cover-Derived Ambient Aurora Backdrop behind ALL tabs (Home, Search, Library, Playlists, Wrapped, Settings)
+            AuraAmbientBackground(
+                palette = palette,
+                intensity = 0.88f,
+                showSilkWaves = false,
+                modifier = Modifier.fillMaxSize()
             )
 
             Row(modifier = Modifier.fillMaxSize()) {
@@ -221,8 +213,8 @@ fun MainScreen(
                                         Brush.verticalGradient(
                                             colorStops = arrayOf(
                                                 0.0f to Color.Transparent,
-                                                0.40f to Color(0xB8000000),
-                                                1.0f to Color(0xF5000000)
+                                                0.55f to palette.richBlack.copy(alpha = 0.56f),
+                                                1.0f to palette.richBlack.copy(alpha = 0.86f)
                                             )
                                         )
                                     )
@@ -245,13 +237,13 @@ fun MainScreen(
                                     )
                                 }
 
-                                // iOS 26 6-Tab Floating Liquid Glass Navigation Bar (Image 1 Exact Order)
+                                // 6-Tab Floating Liquid Glass Navigation Dock matching Screenshots 2 & 4
                                 if (!isExpandedScreen) {
-                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Spacer(modifier = Modifier.height(8.dp))
                                     LiquidGlassFloatingBottomChrome(
                                         currentTab = currentTab,
                                         lang = lang,
-                                        accentColor = accentColor,
+                                        palette = palette,
                                         onSelectTab = { tab ->
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             navigateToTab(tab)
@@ -297,8 +289,8 @@ fun MainScreen(
                                 userTopArtists = userTopArtists,
                                 onlineRecentTracks = onlineRecentTracks,
                                 onSelectTrendingMode = { viewModel.selectTrendingMode(it) },
-                                onRefreshOnlineRecommendations = { viewModel.refreshOnlineRecommendations() },
-                                onDownloadTrack = { viewModel.downloadTrackToDeviceLibrary(it) },
+                                onRefreshOnlineRecommendations = { viewModel.refreshLocalRecommendations() },
+                                onDownloadTrack = {},
                                 bottomPadding = bottomBarPadding,
                                 modifier = Modifier.statusBarsPadding()
                             )
@@ -316,7 +308,7 @@ fun MainScreen(
                                 onPlayNext = { viewModel.playNextInQueue(it) },
                                 onAddToQueue = { viewModel.addToQueue(it) },
                                 onToggleFavorite = { viewModel.toggleFavorite(it) },
-                                onDownloadTrack = { viewModel.downloadTrackToDeviceLibrary(it) },
+                                onDownloadTrack = {},
                                 onPauseOfflinePlayer = { viewModel.pause() },
                                 bottomPadding = bottomBarPadding,
                                 modifier = Modifier.fillMaxSize()
@@ -378,37 +370,15 @@ fun MainScreen(
                                 wrappedStats = wrappedStats,
                                 onSelectPeriod = { viewModel.selectWrappedPeriod(it) },
                                 onPlayTrackById = { trackId ->
-                                    val onlineTaste = try {
-                                        com.example.OnlineTasteEngine.getRecentOnlineTracks(context)
-                                    } catch (_: Exception) {
-                                        emptyList()
-                                    }
-                                    val onlineMem = try {
-                                        com.example.OnlineMusicRepository.getMemoryCachedAppTracks()
-                                    } catch (_: Exception) {
-                                        emptyList()
-                                    }
-                                    val combined = (allTracks + onlineTaste + onlineMem).distinctBy { it.id }
-                                    combined.firstOrNull { it.id == trackId }?.let { target ->
-                                        viewModel.playTrack(target, combined)
+                                    allTracks.firstOrNull { it.id == trackId }?.let { target ->
+                                        viewModel.playTrack(target, allTracks)
                                     }
                                 },
                                 currentPlayingTrackId = playbackState.currentTrack?.id,
                                 isAudioPlaying = playbackState.status == PlayerStatus.PLAYING,
                                 onPauseAudio = { viewModel.pause() },
                                 onPlayTrackIds = { trackIds ->
-                                    val onlineTaste = try {
-                                        com.example.OnlineTasteEngine.getRecentOnlineTracks(context)
-                                    } catch (_: Exception) {
-                                        emptyList()
-                                    }
-                                    val onlineMem = try {
-                                        com.example.OnlineMusicRepository.getMemoryCachedAppTracks()
-                                    } catch (_: Exception) {
-                                        emptyList()
-                                    }
-                                    val combined = (allTracks + onlineTaste + onlineMem).distinctBy { it.id }
-                                    val queueTracks = trackIds.mapNotNull { id -> combined.firstOrNull { it.id == id } }
+                                    val queueTracks = trackIds.mapNotNull { id -> allTracks.firstOrNull { it.id == id } }
                                     queueTracks.firstOrNull()?.let { first ->
                                         viewModel.playTrack(first, queueTracks)
                                     }
@@ -480,7 +450,7 @@ fun MainScreen(
                         }
                     }
 
-                    // Fluid iOS 26 Spring Expand/Collapse Transition for Full NowPlayingScreen
+                    // Fluid Spring Expand/Collapse Transition for Full NowPlayingScreen
                     AnimatedVisibility(
                         visible = isNowPlayingExpanded && playbackState.currentTrack != null,
                         enter = slideInVertically(
@@ -497,6 +467,7 @@ fun MainScreen(
                             palette = palette,
                             currentLyrics = currentLyrics,
                             appSettings = appSettings,
+                            playlists = playlists,
                             analysisDataProvider = { viewModel.analysisData.value },
                             currentPositionProvider = { viewModel.currentPositionMs.value },
                             audioProfile = currentAudioProfile,
@@ -549,7 +520,24 @@ fun MainScreen(
                             loopEndMs = loopEndMs,
                             onSetAbLoop = { a, b -> viewModel.setAbLoop(a, b) },
                             onClearAbLoop = { viewModel.clearAbLoop() },
-                            onDownloadTrack = { trk -> viewModel.downloadTrackToDeviceLibrary(trk) },
+                            onAddTrackToPlaylist = { playlist, trk ->
+                                viewModel.addTrackToPlaylist(playlist.id, trk.id)
+                                viewModel.showDynamicToast(
+                                    title = if (isFa) "به پلی‌لیست اضافه شد" else "Added to Playlist",
+                                    subtitle = "${trk.title} • ${playlist.name}",
+                                    emoji = "queue",
+                                    isAccent = true
+                                )
+                            },
+                            onCreatePlaylistWithTrack = { name, trk ->
+                                viewModel.createPlaylistWithTracks(name, listOf(trk.id))
+                                viewModel.showDynamicToast(
+                                    title = if (isFa) "پلی‌لیست ساخته شد" else "Playlist Created",
+                                    subtitle = name,
+                                    emoji = "spark",
+                                    isAccent = true
+                                )
+                            },
                             onToggleLikedPlaylist = { trk ->
                                 viewModel.toggleLikedPlaylist(trk) { added ->
                                     viewModel.showDynamicToast(
@@ -775,15 +763,15 @@ private fun NavTabVectorIcon(
 }
 
 /**
- * Strict 6-Tab iOS 26 Floating Liquid Glass Navigation Bar (Locked to Image 1):
+ * 6-Tab Floating Liquid Glass Bottom Dock matching Reference Screenshots 2 & 4:
  * Home | Search | Library | Playlists | Wrapped | Settings
- * Single obsidian Liquid Glass capsule with sliding specular pill and spring icon bounce.
+ * Features the translucent frosted glass capsule and sliding glowing circular glass lens on the active tab.
  */
 @Composable
 private fun LiquidGlassFloatingBottomChrome(
     currentTab: MainTab,
     lang: AppLanguage,
-    accentColor: Color,
+    palette: com.example.audio.AmbientPalette,
     onSelectTab: (MainTab) -> Unit
 ) {
     val selectedPillIndex = primaryGlassTabs.indexOfFirst { it.tab == currentTab }.coerceAtLeast(0)
@@ -791,23 +779,23 @@ private fun LiquidGlassFloatingBottomChrome(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp)
-            .height(60.dp)
+            .padding(horizontal = 12.dp)
+            .height(62.dp)
             .shadow(
-                elevation = 22.dp,
-                shape = RoundedCornerShape(30.dp),
-                ambientColor = Color.Black.copy(alpha = 0.78f),
-                spotColor = Color.Black.copy(alpha = 0.88f)
+                elevation = 20.dp,
+                shape = RoundedCornerShape(31.dp),
+                ambientColor = Color.Black.copy(alpha = 0.60f),
+                spotColor = Color.Black.copy(alpha = 0.70f)
             )
             .liquidGlass(
-                shape = RoundedCornerShape(30.dp),
-                thickness = GlassThickness.THICK,
-                tintColor = Color(0xFF0D0D11),
-                tintAlpha = 0.14f,
+                shape = RoundedCornerShape(31.dp),
+                thickness = GlassThickness.REGULAR,
+                tintColor = palette.dominantDark,
+                tintAlpha = 0.34f,
                 borderWidth = 1.dp,
-                accentColor = Color.White.copy(alpha = 0.30f)
+                accentColor = Color.White.copy(alpha = 0.36f)
             )
-            .padding(4.dp)
+            .padding(horizontal = 4.dp, vertical = 3.dp)
             .testTag("main_navigation_bar")
     ) {
         val tabCount = primaryGlassTabs.size
@@ -818,30 +806,31 @@ private fun LiquidGlassFloatingBottomChrome(
             label = "sixTabGlassOffset"
         )
 
-        // Sliding Illuminated Liquid Glass Active Pill
+        // Glowing Frosted Liquid Glass Lens on the active tab
         Box(
             modifier = Modifier
                 .offset(x = indicatorOffset)
                 .width(slotWidth)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(26.dp))
+                .clip(RoundedCornerShape(28.dp))
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color.White.copy(alpha = 0.22f),
+                            Color.White.copy(alpha = 0.28f),
+                            palette.vibrantAccent.copy(alpha = 0.14f),
                             Color.White.copy(alpha = 0.10f)
                         )
                     )
                 )
                 .border(
-                    width = 0.85.dp,
+                    width = 1.dp,
                     brush = Brush.verticalGradient(
                         listOf(
-                            Color.White.copy(alpha = 0.42f),
-                            Color.White.copy(alpha = 0.12f)
+                            Color.White.copy(alpha = 0.56f),
+                            Color.White.copy(alpha = 0.16f)
                         )
                     ),
-                    shape = RoundedCornerShape(26.dp)
+                    shape = RoundedCornerShape(28.dp)
                 )
         )
 
@@ -858,8 +847,8 @@ private fun LiquidGlassFloatingBottomChrome(
 
                 LaunchedEffect(selected, bounceTick) {
                     if (selected) {
-                        bounceScale.snapTo(0.85f)
-                        bounceScale.animateTo(1.12f, animationSpec = LiquidMotion.iosTap())
+                        bounceScale.snapTo(0.88f)
+                        bounceScale.animateTo(1.08f, animationSpec = LiquidMotion.iosTap())
                         bounceScale.animateTo(1.0f, animationSpec = LiquidMotion.iosPill())
                     } else {
                         bounceScale.animateTo(1.0f, animationSpec = LiquidMotion.iosTap())
@@ -867,11 +856,11 @@ private fun LiquidGlassFloatingBottomChrome(
                 }
 
                 val pressScale by animateFloatAsState(
-                    targetValue = if (itemPressed) 0.88f else 1f,
+                    targetValue = if (itemPressed) 0.92f else 1f,
                     animationSpec = LiquidMotion.iosTap(),
                     label = "tabPressScale_${item.tab}"
                 )
-                val iconTint = if (selected) Color.White else Color.White.copy(alpha = 0.58f)
+                val iconTint = if (selected) Color.White else Color.White.copy(alpha = 0.64f)
 
                 Column(
                     modifier = Modifier
@@ -901,7 +890,7 @@ private fun LiquidGlassFloatingBottomChrome(
                     Spacer(modifier = Modifier.height(2.5.dp))
                     Text(
                         text = Localization.getString(item.labelKey, lang),
-                        color = if (selected) Color.White else Color.White.copy(alpha = 0.56f),
+                        color = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
                         fontSize = 8.8.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
@@ -914,7 +903,7 @@ private fun LiquidGlassFloatingBottomChrome(
 }
 
 /**
- * macOS Tahoe / iPadOS 26 Floating Liquid Glass Sidebar Rail for wide screens (>= 720dp).
+ * Floating Liquid Glass Sidebar Rail for wide screens (>= 720dp).
  */
 @Composable
 private fun LiquidGlassSideRail(
@@ -932,9 +921,9 @@ private fun LiquidGlassSideRail(
             .fillMaxHeight()
             .liquidGlass(
                 shape = RoundedCornerShape(28.dp),
-                thickness = GlassThickness.THICK,
-                tintColor = Color(0xFF0E0E12),
-                tintAlpha = 0.12f,
+                thickness = GlassThickness.REGULAR,
+                tintColor = Color(0xFF0E1A1E),
+                tintAlpha = 0.24f,
                 borderWidth = 1.dp,
                 accentColor = accentColor
             )
@@ -944,15 +933,15 @@ private fun LiquidGlassSideRail(
     ) {
         allItems.forEach { item ->
             val selected = currentTab == item.tab
-            val tint = if (selected) accentColor else Color.White.copy(alpha = 0.65f)
+            val tint = if (selected) Color.White else Color.White.copy(alpha = 0.65f)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
-                    .background(if (selected) accentColor.copy(alpha = 0.18f) else Color.Transparent)
+                    .background(if (selected) Color.White.copy(alpha = 0.18f) else Color.Transparent)
                     .border(
                         width = if (selected) 0.9.dp else 0.dp,
-                        color = if (selected) accentColor.copy(alpha = 0.45f) else Color.Transparent,
+                        color = if (selected) Color.White.copy(alpha = 0.42f) else Color.Transparent,
                         shape = RoundedCornerShape(18.dp)
                     )
                     .clickable { onSelectTab(item.tab) }
@@ -963,7 +952,7 @@ private fun LiquidGlassSideRail(
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = Localization.getString(item.labelKey, lang),
-                    color = if (selected) accentColor else TextSecondary,
+                    color = if (selected) Color.White else TextSecondary,
                     fontSize = 10.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
@@ -973,4 +962,3 @@ private fun LiquidGlassSideRail(
         }
     }
 }
-

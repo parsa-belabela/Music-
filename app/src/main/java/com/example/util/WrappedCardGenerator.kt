@@ -6,7 +6,6 @@ import android.net.Uri
 import android.text.TextPaint
 import android.text.TextUtils
 import androidx.core.content.FileProvider
-import com.example.OnlineMusicRepository
 import com.example.audio.AmbientPalette
 import com.example.data.model.AppLanguage
 import com.example.data.model.WrappedStats
@@ -97,14 +96,18 @@ object WrappedCardGenerator {
             // 4. Featured #1 Artwork + Hero Stat Row
             val topArtUri = stats.topSongs.firstOrNull()?.artworkUri
                 ?: stats.topArtists.firstOrNull()?.artworkUri
-                ?: stats.topSongs.firstOrNull()?.trackId?.let {
-                    OnlineMusicRepository.getCoverUrlForTrack(it)
-                }
 
             var topBmp: Bitmap? = null
-            if (!topArtUri.isNullOrBlank()) {
-                topBmp = OnlineMusicRepository.getCachedCoverBitmap(topArtUri)
-                    ?: OnlineMusicRepository.loadCoverBitmapBlocking(topArtUri)
+            if (!topArtUri.isNullOrBlank() && !topArtUri.startsWith("http", ignoreCase = true)) {
+                topBmp = try {
+                    val uri = Uri.parse(topArtUri)
+                    if (uri.scheme == "content" || uri.scheme == "file") {
+                        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                    } else {
+                        val f = File(topArtUri)
+                        if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+                    }
+                } catch (_: Exception) { null }
             }
 
             val heroArtRect = RectF(padX, 265f, padX + 280f, 265f + 280f)

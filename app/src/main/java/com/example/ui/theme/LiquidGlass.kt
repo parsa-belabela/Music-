@@ -19,64 +19,64 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AppTheme
 
 /**
- * Apple iOS 26 Precision Liquid Glass Spring Motion Language
- * Calibrated directly to UISpringTimingParameters presets:
- * - iosTap / snappy: instant tactile response with micro-elastic settle (stiffness 580)
- * - iosSheet / fluid: silky Apple Action Sheet & Modal rise with zero ugly overshoot (stiffness 360)
- * - iosPill / bouncy: sliding glass pills, segmented toggles, switches, water-drop thumb (stiffness 460)
- * - gentle / iosGlowEasing: ambient color crossfades & optical backdrop ramps
+ * macOS / iOS Liquid Glass Spring Motion Language:
+ * Natural organic springs (stiffness 320–400, damping ~0.80) for fluid tactile feedback
+ * and silky sheet/pill transitions without mechanical snapping.
  */
 object LiquidMotion {
     val iosGlowEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
     fun <T> iosTap(): SpringSpec<T> = spring(
-        dampingRatio = 0.72f,
-        stiffness = 580f
+        dampingRatio = 0.78f,
+        stiffness = 400f
     )
 
     fun <T> iosSheet(): SpringSpec<T> = spring(
-        dampingRatio = 0.88f,
-        stiffness = 360f
+        dampingRatio = 0.84f,
+        stiffness = 340f
     )
 
     fun <T> iosPill(): SpringSpec<T> = spring(
-        dampingRatio = 0.74f,
-        stiffness = 460f
+        dampingRatio = 0.80f,
+        stiffness = 380f
     )
 
     fun <T> snappy(): SpringSpec<T> = spring(
-        dampingRatio = 0.75f,
-        stiffness = 560f
+        dampingRatio = 0.78f,
+        stiffness = 400f
     )
 
     fun <T> fluid(): SpringSpec<T> = spring(
-        dampingRatio = 0.86f,
-        stiffness = 350f
+        dampingRatio = 0.82f,
+        stiffness = 340f
     )
 
     fun <T> bouncy(): SpringSpec<T> = spring(
-        dampingRatio = 0.64f,
-        stiffness = 440f
+        dampingRatio = 0.72f,
+        stiffness = 380f
     )
 
     fun <T> gentle(): SpringSpec<T> = spring(
-        dampingRatio = 0.90f,
-        stiffness = 210f
+        dampingRatio = 0.88f,
+        stiffness = 240f
     )
 }
 
 /**
  * Hardware tilt observer (uses standard TYPE_ACCELEROMETER, zero permissions required)
- * for live 3D holographic foil shimmer and zero-gravity levitation parallax.
+ * for subtle specular light shifts.
  */
 object HardwareGyroscopeManager : SensorEventListener {
     var roll by mutableFloatStateOf(0f)
@@ -116,7 +116,6 @@ object HardwareGyroscopeManager : SensorEventListener {
     override fun onSensorChanged(event: SensorEvent?) {
         val values = event?.values ?: return
         if (values.size >= 3) {
-            // Smooth low-pass normalized roll (-1..1) and pitch (-1..1)
             val targetRoll = (-values[0] / 9.81f).coerceIn(-1f, 1f)
             val targetPitch = ((values[1] - 4.5f) / 9.81f).coerceIn(-1f, 1f)
             roll = roll * 0.82f + targetRoll * 0.18f
@@ -143,15 +142,12 @@ fun rememberGyroscopeTilt(): Pair<Float, Float> {
 }
 
 /**
- * Signature iOS 26 "Touch-Flex & Optical Illumination" Modifier:
- * - Soft elastic flex on pointer down (`scale: 0.965` for cards/buttons, `0.90` for small orbs)
- * - Radial touch-point specular bloom anchored directly at pointer coordinates (opacity 0 -> 0.30)
- * - Rim catch-light brightens smoothly on press with interruptible `IOS_TAP_SPRING` rebound
+ * Tactile macOS/iOS Press-Down Scale (0.95..0.97) + Pointer-Anchored Specular Bloom.
  */
 fun Modifier.iosTouchFlex(
-    pressedScale: Float = 0.965f,
+    pressedScale: Float = 0.96f,
     glowColor: Color = Color.White,
-    glowAlpha: Float = 0.28f,
+    glowAlpha: Float = 0.22f,
     enabled: Boolean = true
 ): Modifier = composed {
     if (!enabled) return@composed this
@@ -198,7 +194,7 @@ fun Modifier.iosTouchFlex(
                     brush = Brush.radialGradient(
                         colors = listOf(
                             glowColor.copy(alpha = bloom),
-                            glowColor.copy(alpha = bloom * 0.32f),
+                            glowColor.copy(alpha = bloom * 0.30f),
                             Color.Transparent
                         ),
                         center = center,
@@ -222,80 +218,80 @@ data class LiquidGlassSpec(
     val borderGradient: Brush,
     val shadowElevation: Dp,
     val shadowColor: Color,
-    val specularReflectionAlpha: Float = 0.34f
+    val specularReflectionAlpha: Float = 0.32f
 )
 
 object LiquidGlassDesign {
     fun getSpec(
         thickness: GlassThickness,
-        accentColor: Color = AppleMusicCrimson,
+        accentColor: Color = Color.White,
         theme: AppTheme = AppTheme.PURE_LIQUID_GLASS
     ): LiquidGlassSpec {
         return when (thickness) {
             GlassThickness.THIN -> LiquidGlassSpec(
                 surfaceGradient = Brush.linearGradient(
                     listOf(
-                        Color.White.copy(alpha = 0.11f),
-                        Color(0xA60D0D10)
+                        Color.White.copy(alpha = 0.14f),
+                        Color(0x3D0B1418)
                     )
                 ),
                 borderGradient = Brush.verticalGradient(
                     listOf(
-                        Color.White.copy(alpha = 0.38f),
+                        Color.White.copy(alpha = 0.34f),
                         Color.White.copy(alpha = 0.10f)
                     )
                 ),
-                shadowElevation = 6.dp,
-                shadowColor = Color.Black.copy(alpha = 0.45f),
-                specularReflectionAlpha = 0.28f
+                shadowElevation = 8.dp,
+                shadowColor = Color.Black.copy(alpha = 0.32f),
+                specularReflectionAlpha = 0.24f
             )
             GlassThickness.REGULAR -> LiquidGlassSpec(
                 surfaceGradient = Brush.linearGradient(
                     listOf(
-                        Color.White.copy(alpha = 0.14f),
-                        Color(0xC8101014)
+                        Color.White.copy(alpha = 0.18f),
+                        Color(0x520A141A)
                     )
                 ),
                 borderGradient = Brush.linearGradient(
                     listOf(
-                        Color.White.copy(alpha = 0.50f),
+                        Color.White.copy(alpha = 0.42f),
                         Color.White.copy(alpha = 0.16f),
                         accentColor.copy(alpha = 0.18f),
-                        Color.White.copy(alpha = 0.10f)
+                        Color.White.copy(alpha = 0.12f)
                     )
                 ),
-                shadowElevation = 12.dp,
-                shadowColor = Color.Black.copy(alpha = 0.55f),
-                specularReflectionAlpha = 0.36f
+                shadowElevation = 14.dp,
+                shadowColor = Color.Black.copy(alpha = 0.42f),
+                specularReflectionAlpha = 0.32f
             )
             GlassThickness.THICK -> LiquidGlassSpec(
                 surfaceGradient = Brush.linearGradient(
                     listOf(
-                        Color(0xE01A1A20),
-                        Color(0xEB0B0B0F)
+                        Color(0x7A18262C),
+                        Color(0x8F091116)
                     )
                 ),
                 borderGradient = Brush.linearGradient(
                     listOf(
-                        Color.White.copy(alpha = 0.54f),
+                        Color.White.copy(alpha = 0.48f),
                         Color.White.copy(alpha = 0.18f),
-                        accentColor.copy(alpha = 0.22f),
-                        Color.White.copy(alpha = 0.12f)
+                        accentColor.copy(alpha = 0.20f),
+                        Color.White.copy(alpha = 0.14f)
                     )
                 ),
                 shadowElevation = 20.dp,
-                shadowColor = Color.Black.copy(alpha = 0.65f),
-                specularReflectionAlpha = 0.42f
+                shadowColor = Color.Black.copy(alpha = 0.55f),
+                specularReflectionAlpha = 0.38f
             )
         }
     }
 }
 
 /**
- * Apple Music "Pure Liquid" (iOS 26) Optical Glass Modifier:
- * - Translucent diagonal liquid gradient over deep OLED obsidian base
- * - Top 1px bright specular catch-light (0.52 alpha) + soft bottom bounce rim (0.10 alpha)
- * - Subtle refractive chromatic hairline border — zero allocations per frame via drawWithCache
+ * Unified Liquid Glass Optical Surface Modifier:
+ * - Translucent frosted milky-glass layer that lets the living Cover-Derived Aurora glow through
+ * - Crisp 1px specular white inner rim highlight (top catch-light + soft bottom bounce)
+ * - Zero per-frame allocations via drawWithCache
  */
 fun Modifier.liquidGlass(
     shape: Shape = RoundedCornerShape(18.dp),
@@ -308,22 +304,22 @@ fun Modifier.liquidGlass(
     secondaryAccent: Color = Color.White
 ): Modifier = composed {
     val topAlpha = when (thickness) {
-        GlassThickness.THIN -> 0.52f
-        GlassThickness.REGULAR -> 0.68f
-        GlassThickness.THICK -> 0.84f
+        GlassThickness.THIN -> 0.20f
+        GlassThickness.REGULAR -> 0.28f
+        GlassThickness.THICK -> 0.46f
     }
     val bottomAlpha = when (thickness) {
-        GlassThickness.THIN -> 0.44f
-        GlassThickness.REGULAR -> 0.62f
-        GlassThickness.THICK -> 0.88f
+        GlassThickness.THIN -> 0.14f
+        GlassThickness.REGULAR -> 0.24f
+        GlassThickness.THICK -> 0.52f
     }
 
-    val baseTop = Color(0xFF1D1D23)
-    val baseBottom = Color(0xFF0A0A0D)
+    val baseTop = Color(0xFFD6E4E8)
+    val baseBottom = Color(0xFF0A141A)
 
     val resolvedTop = remember(tintColor, tintAlpha, topAlpha) {
         val mixed = if (tintColor != Color.Transparent && tintColor != Color.Unspecified && tintAlpha > 0.01f) {
-            lerp(baseTop, tintColor.copy(alpha = 1f), (tintAlpha * 0.44f).coerceIn(0.04f, 0.28f))
+            lerp(baseTop, tintColor.copy(alpha = 1f), (tintAlpha * 0.60f).coerceIn(0.06f, 0.38f))
         } else {
             baseTop
         }
@@ -332,7 +328,7 @@ fun Modifier.liquidGlass(
 
     val resolvedBottom = remember(tintColor, tintAlpha, bottomAlpha) {
         val mixed = if (tintColor != Color.Transparent && tintColor != Color.Unspecified && tintAlpha > 0.01f) {
-            lerp(baseBottom, tintColor.copy(alpha = 1f), (tintAlpha * 0.20f).coerceIn(0.02f, 0.14f))
+            lerp(baseBottom, tintColor.copy(alpha = 1f), (tintAlpha * 0.35f).coerceIn(0.04f, 0.24f))
         } else {
             baseBottom
         }
@@ -340,16 +336,16 @@ fun Modifier.liquidGlass(
     }
 
     val specularStrength = when (thickness) {
-        GlassThickness.THIN -> 0.36f
-        GlassThickness.REGULAR -> 0.48f
-        GlassThickness.THICK -> 0.58f
+        GlassThickness.THIN -> 0.30f
+        GlassThickness.REGULAR -> 0.40f
+        GlassThickness.THICK -> 0.48f
     }
 
     val chromaticEdge = remember(accentColor) {
         if (accentColor != Color.Transparent && accentColor != Color.Unspecified) {
-            accentColor.copy(alpha = 0.30f)
+            accentColor.copy(alpha = 0.26f)
         } else {
-            Color.White.copy(alpha = 0.20f)
+            Color.White.copy(alpha = 0.22f)
         }
     }
 
@@ -367,35 +363,35 @@ fun Modifier.liquidGlass(
             val surfaceBrush = Brush.linearGradient(
                 colorStops = arrayOf(
                     0.0f to resolvedTop,
-                    0.50f to lerp(resolvedTop, resolvedBottom, 0.55f),
+                    0.46f to lerp(resolvedTop, resolvedBottom, 0.52f),
                     1.0f to resolvedBottom
                 ),
                 start = Offset(0f, 0f),
                 end = Offset(size.width, size.height)
             )
-            // Layer 1 overhead liquid specular sheen
+            // Soft overhead frosted glass sheen
             val sheenBrush = Brush.verticalGradient(
                 colorStops = arrayOf(
-                    0.0f to Color.White.copy(alpha = specularStrength * 0.34f),
-                    0.18f to Color.White.copy(alpha = specularStrength * 0.09f),
-                    0.75f to Color.Transparent,
+                    0.0f to Color.White.copy(alpha = specularStrength * 0.32f),
+                    0.22f to Color.White.copy(alpha = specularStrength * 0.08f),
+                    0.78f to Color.Transparent,
                     1.0f to Color.White.copy(alpha = 0.06f)
                 ),
                 startY = 0f,
                 endY = size.height.coerceAtLeast(1f)
             )
-            // Crisp specular rim catch-light (bright top-left edge, chromatic mid, delicate bottom edge)
+            // Ultra-thin 1px specular white inner rim
             val rimBrush = Brush.linearGradient(
                 colorStops = arrayOf(
                     0.0f to Color.White.copy(alpha = specularStrength),
                     0.35f to Color.White.copy(alpha = 0.20f),
                     0.70f to chromaticEdge,
-                    1.0f to Color.White.copy(alpha = 0.14f)
+                    1.0f to Color.White.copy(alpha = 0.18f)
                 ),
                 start = Offset(0f, 0f),
                 end = Offset(size.width, size.height)
             )
-            val strokePx = borderWidth.coerceIn(0.6.dp, 1.6.dp).toPx()
+            val strokePx = borderWidth.coerceIn(0.6.dp, 1.5.dp).toPx()
 
             onDrawWithContent {
                 drawPath(path = outlinePath, brush = surfaceBrush)
@@ -412,21 +408,78 @@ fun Modifier.liquidGlass(
         }
 }
 
+/**
+ * Custom Sculpted Crown Deck Shape matching the flagship Now Playing control container:
+ * A sleek rounded Liquid Glass card whose top center curves smoothly upward into a circular
+ * crown cradling the floating Play/Pause glass orb.
+ */
+class SculptedCrownDeckShape(
+    private val cornerRadius: Dp = 26.dp,
+    private val crownRise: Dp = 18.dp,
+    private val crownHalfWidth: Dp = 54.dp
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density
+    ): Outline {
+        val w = size.width
+        val h = size.height
+        val r = with(density) { cornerRadius.toPx() }.coerceAtMost(h * 0.32f)
+        val topY = with(density) { crownRise.toPx() }.coerceAtMost(h * 0.25f)
+        val cx = w / 2f
+        val hw = with(density) { crownHalfWidth.toPx() }.coerceAtMost(w * 0.28f)
+
+        val path = Path().apply {
+            // Start at left edge below top-left corner
+            moveTo(0f, topY + r)
+            // Top-left rounded corner
+            quadraticTo(0f, topY, r, topY)
+            // Straight top edge until crown left foot
+            lineTo((cx - hw).coerceAtLeast(r), topY)
+            // Smooth upward S-curve into crown apex
+            cubicTo(
+                cx - hw * 0.56f, topY,
+                cx - hw * 0.44f, 0f,
+                cx, 0f
+            )
+            // Smooth downward S-curve from crown apex to right foot
+            cubicTo(
+                cx + hw * 0.44f, 0f,
+                cx + hw * 0.56f, topY,
+                (cx + hw).coerceAtMost(w - r), topY
+            )
+            // Straight top edge to top-right corner
+            lineTo(w - r, topY)
+            // Top-right rounded corner
+            quadraticTo(w, topY, w, topY + r)
+            // Right edge down to bottom-right corner
+            lineTo(w, h - r)
+            quadraticTo(w, h, w - r, h)
+            // Bottom edge to bottom-left corner
+            lineTo(r, h)
+            quadraticTo(0f, h, 0f, h - r)
+            close()
+        }
+        return Outline.Generic(path)
+    }
+}
+
 @Composable
 fun Modifier.premiumTrackGlowingBorder(
-    primaryColor: Color = AppleMusicCrimson,
-    secondaryColor: Color = AppleMusicRose,
+    primaryColor: Color = Color.White,
+    secondaryColor: Color = Color.White,
     isPlaying: Boolean = false,
-    cornerRadius: Dp = 16.dp,
-    borderWidth: Dp = if (isPlaying) 1.dp else 0.75.dp
+    cornerRadius: Dp = 18.dp,
+    borderWidth: Dp = if (isPlaying) 1.1.dp else 0.85.dp
 ): Modifier = composed {
     this.liquidGlass(
         shape = RoundedCornerShape(cornerRadius),
         thickness = if (isPlaying) GlassThickness.REGULAR else GlassThickness.THIN,
         tintColor = if (isPlaying) primaryColor else Color.Transparent,
-        tintAlpha = if (isPlaying) 0.24f else 0.05f,
+        tintAlpha = if (isPlaying) 0.22f else 0.06f,
         borderWidth = borderWidth,
-        accentColor = if (isPlaying) primaryColor else Color.White.copy(alpha = 0.20f),
+        accentColor = if (isPlaying) primaryColor else Color.White.copy(alpha = 0.24f),
         secondaryAccent = secondaryColor
     )
 }

@@ -358,12 +358,9 @@ object WrappedEngine {
             trackListeningTime[event.trackId] = (trackListeningTime[event.trackId] ?: 0L) + listenedMs
             trackPlayCount[event.trackId] = (trackPlayCount[event.trackId] ?: 0) + 1
 
-            val resolvedArtwork = trk?.artworkUri?.takeIf { it.isNotBlank() }
-                ?: try {
-                    com.example.OnlineMusicRepository.getCoverUrlForTrack(event.trackId)?.takeIf { it.isNotBlank() }
-                } catch (_: Exception) {
-                    null
-                }
+            val resolvedArtwork = trk?.artworkUri?.takeIf {
+                it.isNotBlank() && !it.startsWith("http", ignoreCase = true)
+            }
 
             val cleanArtist = (trk?.artist ?: event.artist).trim()
             if (cleanArtist.isNotBlank() && !cleanArtist.equals("Unknown Artist", ignoreCase = true)) {
@@ -399,12 +396,9 @@ object WrappedEngine {
             .mapIndexed { index, entry ->
                 val track = trackMap[entry.key]
                 val matchingEvent = validListenEvents.firstOrNull { it.trackId == entry.key }
-                val resolvedArtwork = track?.artworkUri?.takeIf { it.isNotBlank() }
-                    ?: try {
-                        com.example.OnlineMusicRepository.getCoverUrlForTrack(entry.key)?.takeIf { it.isNotBlank() }
-                    } catch (_: Exception) {
-                        null
-                    }
+                val resolvedArtwork = track?.artworkUri?.takeIf {
+                    it.isNotBlank() && !it.startsWith("http", ignoreCase = true)
+                }
                 TopSongItem(
                     trackId = entry.key,
                     title = track?.title ?: matchingEvent?.trackTitle ?: "Track",

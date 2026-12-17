@@ -149,8 +149,7 @@ class AudioPlaybackService : Service() {
                 val isPlaying = intent.getBooleanExtra("EXTRA_IS_PLAYING", false)
                 val durationMs = intent.getLongExtra("EXTRA_DURATION", 0L)
                 val positionMs = intent.getLongExtra("EXTRA_POSITION", 0L)
-                val hasActiveDownloads = com.example.OnlineCacheHolder.downloadingTrackIds.value.isNotEmpty()
-                updateBackgroundLocks(isPlaying || hasActiveDownloads)
+                updateBackgroundLocks(isPlaying)
                 updateNotification(title, artist, album, artworkUri, isPlaying, durationMs, positionMs)
             }
         }
@@ -199,24 +198,8 @@ class AudioPlaybackService : Service() {
             .build()
         session.setPlaybackState(playbackState)
 
-        // 2. Resolve Artwork Bitmap (from local Uri, cached online bitmap, or fallback placeholder)
-        val cachedArt = loadArtworkBitmap(artworkUri)
-        val artBitmap = cachedArt ?: createArtworkPlaceholder(title, artist)
-
-        // اگر کاور آنلاین https بود و هنوز در کش حافظه نبود، در پس‌زمینه با پشتیبانی از Cross-Protocol Redirect دانلود و نوتیفیکیشن را آپدیت کن
-        if (cachedArt == null && !artworkUri.isNullOrBlank() &&
-            (artworkUri.startsWith("http://", ignoreCase = true) || artworkUri.startsWith("https://", ignoreCase = true))
-        ) {
-            serviceScope.launch {
-                val downloadedArt = loadRemoteBitmapWithRedirects(artworkUri)
-                if (downloadedArt != null) {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        updateNotificationWithResolvedArt(title, artist, album, downloadedArt, isPlaying, durationMs, positionMs)
-                    }
-                }
-            }
-        }
-
+        // 2. Resolve Local Artwork Bitmap or fallback placeholder
+        val artBitmap = loadArtworkBitmap(artworkUri) ?: createArtworkPlaceholder(title, artist)
         updateNotificationWithResolvedArt(title, artist, album, artBitmap, isPlaying, durationMs, positionMs)
     }
 
@@ -320,47 +303,10 @@ class AudioPlaybackService : Service() {
         }
     }
 
-    private fun loadRemoteBitmapWithRedirects(urlStr: String): Bitmap? {
-        com.example.OnlineMusicRepository.getCachedCoverBitmap(urlStr)?.let { return it }
-        return try {
-            val proxiedUrl = com.example.network.CloudflareNetworkStack.toProxiedUrl(
-                rawUrl = urlStr,
-                formatWebp = true,
-                quality = 82,
-                widthPx = 512
-            )
-            if (proxiedUrl.isBlank()) return null
-            val req = okhttp3.Request.Builder()
-                .url(proxiedUrl)
-                .header("Accept", "image/webp, image/avif, image/*;q=0.8")
-                .header("User-Agent", com.example.network.CloudflareNetworkStack.BROWSER_USER_AGENT)
-                .get()
-                .build()
-            com.example.network.CloudflareNetworkStack.imageClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val bytes = resp.body?.bytes() ?: return null
-                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                var sample = 1
-                while (bounds.outWidth / (sample * 2) >= 512 && bounds.outHeight / (sample * 2) >= 512) {
-                    sample *= 2
-                }
-                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
-                val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                if (bmp != null) {
-                    com.example.OnlineMusicRepository.cacheCoverBitmap(urlStr, bmp)
-                }
-                bmp
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
     private fun loadArtworkBitmap(artworkUriString: String?): Bitmap? {
         if (artworkUriString.isNullOrBlank()) return null
         if (artworkUriString.startsWith("http://", ignoreCase = true) || artworkUriString.startsWith("https://", ignoreCase = true)) {
-            return com.example.OnlineMusicRepository.getCachedCoverBitmap(artworkUriString)
+            return null
         }
         return try {
             val uri = android.net.Uri.parse(artworkUriString)

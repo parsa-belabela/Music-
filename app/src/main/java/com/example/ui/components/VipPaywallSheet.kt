@@ -37,7 +37,7 @@ import com.example.monetization.VipPurchaseState
 
 @Composable
 fun VipLockGateCard(
-    workerUrl: String = "https://alubm.parsaghorbani8861.workers.dev/",
+    workerUrl: String = "",
     onUnlocked: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -50,10 +50,6 @@ fun VipLockGateCard(
     val isVip by entitlementManager.isVip.collectAsState()
 
     var promoCodeText by remember { mutableStateOf("") }
-
-    LaunchedEffect(workerUrl) {
-        entitlementManager.syncWithCloudflare(workerUrl)
-    }
 
     LaunchedEffect(isVip) {
         if (isVip) {
@@ -344,7 +340,6 @@ fun VipPaywallSheet(
             }
 
             VipLockGateCard(
-                workerUrl = "https://alubm.parsaghorbani8861.workers.dev/",
                 onUnlocked = {
                     notifyUnlocked()
                     onDismiss()
@@ -442,7 +437,6 @@ fun AuraPremiumPaywallContent(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         VipLockGateCard(
-            workerUrl = "https://alubm.parsaghorbani8861.workers.dev/",
             onUnlocked = onPromoSuccess
         )
     }

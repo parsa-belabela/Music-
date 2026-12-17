@@ -51,7 +51,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.AuraApplication
-import com.example.OnlineCacheHolder
 import com.example.audio.AmbientPalette
 import com.example.data.model.*
 import com.example.data.repository.UserProfileData
@@ -120,7 +119,7 @@ fun SettingsScreen(
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val favoriteTracks by (app?.repository?.favoriteTracks ?: kotlinx.coroutines.flow.flowOf(emptyList()))
         .collectAsStateWithLifecycle(initialValue = emptyList())
-    val hiddenCacheBytes by OnlineCacheHolder.hiddenCacheSizeBytes.collectAsState()
+    var hiddenCacheBytes by remember { mutableLongStateOf(0L) }
 
     val formattedHiddenCacheSize = remember(hiddenCacheBytes, isFa) {
         val mb = hiddenCacheBytes.toDouble() / (1024.0 * 1024.0)
@@ -135,7 +134,7 @@ fun SettingsScreen(
     LaunchedEffect(Unit) {
         UserProfileManager.init(context)
         withContext(Dispatchers.IO) {
-            OnlineCacheHolder.refreshHiddenCacheSize(context)
+            hiddenCacheBytes = context.cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
             if (app != null) {
                 UserProfileManager.refreshProfileWithDatabase(context, app.repository)
             }
@@ -522,16 +521,23 @@ fun SettingsScreen(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 coroutineScope.launch {
                                     val freedBytes = withContext(Dispatchers.IO) {
-                                        OnlineCacheHolder.clearHiddenAudioCache(context)
+                                        var freed = 0L
+                                        val artDir = java.io.File(context.cacheDir, "aura_local_art_cache")
+                                        if (artDir.exists()) {
+                                            freed += artDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                                            artDir.deleteRecursively()
+                                        }
+                                        hiddenCacheBytes = context.cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                                        freed
                                     }
                                     val freedMb = String.format(Locale.US, "%.1f", freedBytes.toDouble() / (1024.0 * 1024.0))
                                     Toast.makeText(
                                         context,
                                         if (freedBytes > 0L) {
                                             if (isFa) "حافظه پنهان پاک شد ($freedMb مگابایت آزاد شد)"
-                                            else "Hidden cache cleared ($freedMb MB freed)"
+                                            else "Cache cleared ($freedMb MB freed)"
                                         } else {
-                                            if (isFa) "حافظه پنهان خالی است" else "Hidden cache is already empty"
+                                            if (isFa) "حافظه پنهان خالی است" else "Cache is already empty"
                                         },
                                         Toast.LENGTH_SHORT
                                     ).show()

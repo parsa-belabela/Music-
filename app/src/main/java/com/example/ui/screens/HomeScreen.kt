@@ -1,10 +1,10 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -12,41 +12,49 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.OnlineCacheHolder
-import com.example.OnlineMusicRepository
 import com.example.audio.AmbientPalette
 import com.example.data.model.*
-import com.example.ui.components.AppleLibraryStackIcon
-import com.example.ui.components.AppleWrappedSparkIcon
-import com.example.ui.components.LiquidGlassSpringIconButton
 import com.example.ui.components.LiveEqualizerBars
 import com.example.ui.components.TrackArtworkThumbnail
-import com.example.ui.theme.AuraSpotifyGreen
-import com.example.ui.theme.AuraSurface
-import com.example.ui.theme.AuraSurfaceElevated
-import com.example.ui.theme.GlassThickness
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.liquidGlass
+import com.example.ui.theme.*
 import java.util.Calendar
-import kotlinx.coroutines.launch
 
+private const val SPOTLIGHT_REFRESH_INTERVAL_MS = 30 * 60 * 1000L
+
+/**
+ * Liquid Glass Home Screen matching Reference Screenshot 2:
+ * - Dynamic greeting + 2 frosted glass circular icon buttons top-right
+ * - 2x3 frosted glass Quick-Access cards with flush left rounded cover art
+ * - Tall frosted glass FEATURED TRACK spotlight card with shuffle + sculpted glass Play button
+ * - "Made For You Today" horizontal shelf with square glass-framed album cards (100% local)
+ * - "Recently Played" horizontal shelf with "Show all" and ZERO download icons
+ */
 @Composable
 fun HomeScreen(
     playbackState: PlaybackState,
@@ -83,21 +91,7 @@ fun HomeScreen(
 ) {
     val lang = appSettings.language
     val isFa = lang == AppLanguage.PERSIAN
-    val context = LocalContext.current
-    val downloadedIds by OnlineCacheHolder.downloadedTrackIds.collectAsState()
-
-    val mergedRecentlyPlayed = remember(onlineRecentTracks, recentlyPlayed) {
-        (onlineRecentTracks + recentlyPlayed)
-            .distinctBy { "${it.title.lowercase().trim()}|${it.artist.lowercase().trim()}" }
-            .take(16)
-    }
-
-    // Quick-Access Grid at the top of Home: strictly user's own Favorite tracks
-    val quickGridTracks = remember(favoriteTracks) {
-        favoriteTracks
-            .distinctBy { it.id }
-            .take(6)
-    }
+    val haptic = LocalHapticFeedback.current
 
     val currentHour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
     val greetingText = remember(currentHour, isFa) {
@@ -109,112 +103,133 @@ fun HomeScreen(
         }
     }
 
+    // 2x3 Quick-Access Grid (prioritizes Favorites -> Recently Played -> Local Library)
+    val quickGridTracks = remember(favoriteTracks, recentlyPlayed, allTracks) {
+        (favoriteTracks + recentlyPlayed + allTracks)
+            .distinctBy { it.id }
+            .take(6)
+    }
+
     var userShuffledHeroTrack by remember { mutableStateOf<Track?>(null) }
     val halfHourBucket = remember { System.currentTimeMillis() / SPOTLIGHT_REFRESH_INTERVAL_MS }
-    val sessionRandomTrack = remember(allTracks.isNotEmpty(), onlineRecentTracks.isNotEmpty(), halfHourBucket) {
-        val pool = (allTracks + onlineRecentTracks).ifEmpty { favoriteTracks }
-        pool.shuffled(java.util.Random(halfHourBucket)).firstOrNull()
+    val sessionRandomTrack = remember(allTracks.size, halfHourBucket) {
+        allTracks.shuffled(java.util.Random(halfHourBucket)).firstOrNull()
     }
     val heroTrack = userShuffledHeroTrack
         ?: playbackState.currentTrack
-        ?: mergedRecentlyPlayed.firstOrNull()
+        ?: recentlyPlayed.firstOrNull()
         ?: sessionRandomTrack
-        ?: favoriteTracks.firstOrNull()
         ?: allTracks.firstOrNull()
 
+    // 100% Local "Made For You Today" recommendations
+    val madeForYouTracks = remember(timeSlotTracks, onlineTrendingTracks, allTracks, heroTrack?.id) {
+        (timeSlotTracks + onlineTrendingTracks + allTracks.shuffled(java.util.Random(halfHourBucket + 7L)))
+            .distinctBy { it.id }
+            .filter { it.id != heroTrack?.id }
+            .take(12)
+    }
+
+    // 100% Local "Recently Played" shelf
+    val recentShelfTracks = remember(recentlyPlayed, allTracks) {
+        (recentlyPlayed + allTracks.sortedByDescending { it.dateAdded })
+            .distinctBy { it.id }
+            .take(12)
+    }
+
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("home_screen_list"),
         contentPadding = PaddingValues(
             top = 14.dp,
-            bottom = maxOf(bottomPadding + 24.dp, 128.dp)
+            bottom = maxOf(bottomPadding + 28.dp, 152.dp)
         ),
-        verticalArrangement = Arrangement.spacedBy(24.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // 1. Spotify Top Header (Stats, Library)
+        // 1. Dynamic Greeting Header + 2 Circular Frosted Glass Buttons
         item(key = "home_header") {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Text(
+                    text = greetingText,
+                    color = Color.White,
+                    fontFamily = if (isFa) VazirmatnFontFamily else PlusJakartaFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 27.sp,
+                    letterSpacing = (-0.4).sp,
+                    modifier = Modifier.weight(1f)
+                )
+
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = greetingText,
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            fontSize = 23.sp
+                    HomeGlassActionOrb(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenWrapped()
+                        },
+                        testTag = "home_wrapped_button"
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = if (isFa) "کارنامه شنیداری" else "Wrapped",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
                         )
-                    )
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        LiquidGlassSpringIconButton(
-                            onClick = onOpenWrapped,
-                            size = 38.dp
-                        ) {
-                            AppleWrappedSparkIcon(tint = Color.White, size = 19.dp)
-                        }
-                        LiquidGlassSpringIconButton(
-                            onClick = onOpenLibrary,
-                            size = 38.dp
-                        ) {
-                            AppleLibraryStackIcon(tint = Color.White, size = 19.dp)
-                        }
                     }
-                }
-
-                if (duplicateCount > 0) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    HomeGlassActionOrb(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenLibrary()
+                        },
+                        testTag = "home_library_button"
                     ) {
-                        SpotifyFilterChip(
-                            label = if (isFa) "$duplicateCount تکراری" else "$duplicateCount Duplicates",
-                            selected = false,
-                            leadingIcon = Icons.Default.CleaningServices,
-                            onClick = onOpenDuplicatesReview
+                        Icon(
+                            imageVector = Icons.Rounded.LibraryMusic,
+                            contentDescription = if (isFa) "کتابخانه" else "Library",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
             }
         }
 
-        // 2. Spotify 2-Column Compact Quick-Access Grid
+        // 2. 2x3 Frosted Liquid Glass Quick-Access Grid (Exact Match to Screenshot 2)
         if (quickGridTracks.isNotEmpty()) {
             item(key = "home_quick_grid") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val rows = quickGridTracks.chunked(2)
-                    rows.forEach { rowTracks ->
+                    quickGridTracks.chunked(2).forEach { rowItems ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            rowTracks.forEach { track ->
-                                val isPlayingThis = playbackState.currentTrack?.id == track.id &&
-                                    playbackState.status == PlayerStatus.PLAYING
-                                SpotifyQuickGridItem(
+                            rowItems.forEach { track ->
+                                val isActive = playbackState.currentTrack?.id == track.id
+                                QuickAccessGlassTile(
                                     track = track,
-                                    isPlayingThis = isPlayingThis,
                                     palette = palette,
-                                    onClick = { onPlayTrack(track, quickGridTracks) },
+                                    isActive = isActive,
+                                    isPlaying = isActive && playbackState.isPlaying,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onPlayTrack(track, quickGridTracks)
+                                    },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                            if (rowTracks.size == 1) {
+                            if (rowItems.size == 1) {
                                 Spacer(modifier = Modifier.weight(1f))
                             }
                         }
@@ -223,71 +238,182 @@ fun HomeScreen(
             }
         }
 
-        // 3. Featured Now Playing / Spotlight Card (Clean Editorial Layout)
+        // 3. Tall Frosted Liquid Glass FEATURED TRACK Spotlight Card
         if (heroTrack != null) {
-            item(key = "home_featured_card") {
-                SpotifyFeaturedCard(
-                    heroTrack = heroTrack,
-                    playbackState = playbackState,
-                    palette = palette,
-                    isFa = isFa,
-                    hasActiveTrack = playbackState.currentTrack != null,
-                    onPlayOrToggle = {
-                        if (playbackState.currentTrack?.id == heroTrack.id) {
-                            onTogglePlay()
-                        } else {
-                            val pool = mergedRecentlyPlayed.ifEmpty { allTracks.ifEmpty { listOf(heroTrack) } }
-                            onPlayTrack(heroTrack, pool)
+            item(key = "home_featured_track") {
+                val isHeroActive = playbackState.currentTrack?.id == heroTrack.id
+                val isHeroPlaying = isHeroActive && playbackState.isPlaying
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .iosTouchFlex(pressedScale = 0.97f)
+                        .shadow(
+                            elevation = 18.dp,
+                            shape = RoundedCornerShape(24.dp),
+                            ambientColor = Color.Black.copy(alpha = 0.45f),
+                            spotColor = palette.vibrantAccent.copy(alpha = 0.25f)
+                        )
+                        .liquidGlass(
+                            shape = RoundedCornerShape(24.dp),
+                            thickness = GlassThickness.REGULAR,
+                            tintColor = palette.mutedMid,
+                            tintAlpha = 0.30f,
+                            borderWidth = 1.dp,
+                            accentColor = Color.White.copy(alpha = 0.36f)
+                        )
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (isHeroActive) onExpandNowPlaying()
+                            else onPlayTrack(heroTrack, allTracks.ifEmpty { listOf(heroTrack) })
                         }
-                    },
-                    onShuffleNextHero = {
-                        val pool = (allTracks + onlineRecentTracks + mergedRecentlyPlayed + favoriteTracks).distinctBy { it.id }
-                        if (pool.size > 1) {
-                            userShuffledHeroTrack = pool.filter { it.id != heroTrack.id }.shuffled().firstOrNull()
+                        .padding(14.dp)
+                        .testTag("home_featured_track_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TrackArtworkThumbnail(
+                            artworkUri = heroTrack.artworkUri,
+                            accentColor = palette.vibrantAccent,
+                            size = 84.dp,
+                            shape = RoundedCornerShape(16.dp),
+                            iconSize = 30.dp,
+                            title = heroTrack.title,
+                            artist = heroTrack.artist,
+                            trackId = heroTrack.id
+                        )
+
+                        Spacer(modifier = Modifier.width(14.dp))
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = if (isFa) "آهنگ برگزیده" else "FEATURED TRACK",
+                                color = Color.White.copy(alpha = 0.68f),
+                                fontFamily = if (isFa) VazirmatnFontFamily else PlusJakartaFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 10.5.sp,
+                                letterSpacing = if (isFa) 0.sp else 1.4.sp
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = heroTrack.title,
+                                color = Color.White,
+                                fontFamily = dualScriptFontFamily(heroTrack.title),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 19.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content)
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = heroTrack.artist,
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontFamily = dualScriptFontFamily(heroTrack.artist),
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                    },
-                    onExpandNowPlaying = onExpandNowPlaying,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
+
+                        Spacer(modifier = Modifier.width(6.dp))
+
+                        // Shuffle Spotlight Button
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val candidate = allTracks.filter { it.id != heroTrack.id }.randomOrNull()
+                                    if (candidate != null) {
+                                        userShuffledHeroTrack = candidate
+                                    }
+                                }
+                                .testTag("home_featured_shuffle"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shuffle,
+                                contentDescription = if (isFa) "پیشنهاد تصادفی" else "Shuffle Featured",
+                                tint = Color.White.copy(alpha = 0.80f),
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(4.dp))
+
+                        // Glowing Frosted Circular Play / Pause Orb
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(48.dp)
+                                .iosTouchFlex(pressedScale = 0.92f)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.34f),
+                                            palette.vibrantAccent.copy(alpha = 0.28f),
+                                            Color.White.copy(alpha = 0.14f)
+                                        )
+                                    )
+                                )
+                                .border(1.1.dp, Color.White.copy(alpha = 0.62f), CircleShape)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (isHeroActive) onTogglePlay()
+                                    else onPlayTrack(heroTrack, allTracks.ifEmpty { listOf(heroTrack) })
+                                }
+                                .testTag("home_featured_play_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isHeroPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (isHeroPlaying) "Pause" else "Play",
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        // 4. Suggested Songs for Today (Horizontal Spotify Shelf)
-        item(key = "home_suggested_tracks") {
-            HomeCloudflareSpotlightSection(
-                cloudflareTracks = onlineTrendingTracks,
-                isFa = isFa,
-                onPlayTrack = onPlayTrack
-            )
-        }
-
-        // 5. Recently Played Shelf
-        if (mergedRecentlyPlayed.isNotEmpty()) {
-            item(key = "home_recently_played") {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    SpotifySectionHeader(
-                        title = if (isFa) "اخیراً گوش داده شده" else "Recently played",
-                        actionText = if (isFa) "نمایش همه" else "Show all",
-                        onActionClick = onOpenLibrary
+        // 4. "Made For You Today" Horizontal Glass-Framed Album Shelf
+        if (madeForYouTracks.isNotEmpty()) {
+            item(key = "home_made_for_you") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = if (isFa) "ساخته شده برای امروز شما" else "Made For You Today",
+                        color = Color.White,
+                        fontFamily = if (isFa) VazirmatnFontFamily else PlusJakartaFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 21.sp,
+                        modifier = Modifier.padding(horizontal = 18.dp)
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
+
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        items(mergedRecentlyPlayed, key = { "recent_${it.id}" }) { track ->
-                            val isOnline = track.id.startsWith("online_") || track.uri.startsWith("http")
-                            val isSaved = downloadedIds.contains(track.id) ||
-                                downloadedIds.contains(track.id.removePrefix("online_")) ||
-                                OnlineCacheHolder.isTrackCached(context, track.id) ||
-                                !isOnline
-
-                            SpotifyAlbumCard(
+                        items(madeForYouTracks, key = { "mfy_${it.id}" }) { track ->
+                            LiquidGlassAlbumCard(
                                 track = track,
-                                accentColor = palette.primary,
-                                showDownloadBadge = isOnline && !isSaved,
-                                onClick = { onPlayTrack(track, mergedRecentlyPlayed) },
-                                onDownloadClick = { onDownloadTrack(track) }
+                                palette = palette,
+                                isPlaying = playbackState.currentTrack?.id == track.id && playbackState.isPlaying,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onPlayTrack(track, madeForYouTracks)
+                                }
                             )
                         }
                     }
@@ -295,116 +421,94 @@ fun HomeScreen(
             }
         }
 
-        // 6. Favorites List / Shelf
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (isFa) "آهنگ‌های مورد علاقه" else "Liked Songs",
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                    )
-                    if (favoriteTracks.isNotEmpty()) {
-                        Text(
-                            text = if (isFa) "${favoriteTracks.size} آهنگ" else "${favoriteTracks.size} songs",
-                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                if (favoriteTracks.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        favoriteTracks.take(10).forEach { track ->
-                            val isCurrent = playbackState.currentTrack?.id == track.id
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onPlayTrack(track, favoriteTracks) }
-                                    .padding(vertical = 8.dp, horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TrackArtworkThumbnail(
-                                    artworkUri = track.artworkUri,
-                                    accentColor = palette.primary,
-                                    size = 48.dp,
-                                    shape = RoundedCornerShape(6.dp),
-                                    iconSize = 22.dp,
-                                    title = track.title,
-                                    artist = track.artist,
-                                    trackId = track.id
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = track.title,
-                                        style = MaterialTheme.typography.bodyLarge.copy(
-                                            fontWeight = FontWeight.Medium,
-                                            color = if (isCurrent) AuraSpotifyGreen else Color.White
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = track.artist,
-                                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Default.Favorite,
-                                    contentDescription = null,
-                                    tint = AuraSpotifyGreen,
-                                    modifier = Modifier
-                                        .padding(horizontal = 8.dp)
-                                        .size(18.dp)
-                                )
-                                Text(
-                                    text = track.durationFormatted,
-                                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Box(
+        // 5. "Recently Played" Horizontal Shelf (NO Download Icons!)
+        if (recentShelfTracks.isNotEmpty()) {
+            item(key = "home_recently_played") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(AuraSurface)
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
+                            .padding(horizontal = 18.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = Icons.Default.FavoriteBorder,
-                                contentDescription = null,
-                                tint = TextSecondary,
-                                modifier = Modifier.size(28.dp)
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = if (isFa) "هنوز آهنگی به علاقه‌مندی‌ها اضافه نشده است" else "Songs you like will appear here",
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    color = TextSecondary,
-                                    fontWeight = FontWeight.Medium
-                                )
+                        Text(
+                            text = if (isFa) "اخیراً پخش شده" else "Recently Played",
+                            color = Color.White,
+                            fontFamily = if (isFa) VazirmatnFontFamily else PlusJakartaFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 21.sp
+                        )
+
+                        Text(
+                            text = if (isFa) "مشاهده همه" else "Show all",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontFamily = if (isFa) VazirmatnFontFamily else PlusJakartaFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.5.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onOpenLibrary() }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .testTag("home_show_all_recent")
+                        )
+                    }
+
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        items(recentShelfTracks, key = { "rec_${it.id}" }) { track ->
+                            LiquidGlassAlbumCard(
+                                track = track,
+                                palette = palette,
+                                isPlaying = playbackState.currentTrack?.id == track.id && playbackState.isPlaying,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onPlayTrack(track, recentShelfTracks)
+                                }
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // Empty Local Library State
+        if (allTracks.isEmpty()) {
+            item(key = "home_empty_state") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
+                        .liquidGlass(
+                            shape = RoundedCornerShape(24.dp),
+                            thickness = GlassThickness.REGULAR
+                        )
+                        .clickable { onOpenLibrary() }
+                        .padding(28.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Rounded.LibraryMusic,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = if (isFa) "کتابخانه موسیقی شما آماده است" else "Your Local Library Awaits",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = if (isFa) "برای اسکن آهنگ‌های دستگاه وارد بخش کتابخانه شوید." else "Open Library to scan audio files stored on your device.",
+                            color = Color.White.copy(alpha = 0.70f),
+                            fontSize = 13.5.sp
+                        )
                     }
                 }
             }
@@ -413,489 +517,198 @@ fun HomeScreen(
 }
 
 @Composable
-private fun SpotifyFilterChip(
-    label: String,
-    selected: Boolean,
+private fun HomeGlassActionOrb(
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null
+    testTag: String,
+    content: @Composable BoxScope.() -> Unit
 ) {
-    val bgColor = if (selected) AuraSpotifyGreen else AuraSurfaceElevated
-    val contentColor = if (selected) Color.Black else Color.White
-
-    Row(
-        modifier = modifier
-            .height(32.dp)
-            .clip(RoundedCornerShape(50))
-            .background(bgColor)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        if (leadingIcon != null) {
-            Icon(
-                imageVector = leadingIcon,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(15.dp)
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(42.dp)
+            .iosTouchFlex(pressedScale = 0.92f)
+            .liquidGlass(
+                shape = CircleShape,
+                thickness = GlassThickness.THIN,
+                borderWidth = 1.dp,
+                accentColor = Color.White.copy(alpha = 0.36f)
             )
-        }
-        Text(
-            text = label,
-            color = contentColor,
-            fontSize = 12.5.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-        )
-    }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .testTag(testTag),
+        contentAlignment = Alignment.Center,
+        content = content
+    )
 }
 
 @Composable
-private fun SpotifyQuickGridItem(
+private fun QuickAccessGlassTile(
     track: Track,
-    isPlayingThis: Boolean,
     palette: AmbientPalette,
+    isActive: Boolean,
+    isPlaying: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = if (palette.isMonochrome) AuraSpotifyGreen else palette.primary
     Row(
         modifier = modifier
             .height(58.dp)
+            .iosTouchFlex(pressedScale = 0.96f)
             .liquidGlass(
-                shape = RoundedCornerShape(14.dp),
-                thickness = if (isPlayingThis) GlassThickness.THICK else GlassThickness.REGULAR,
-                tintColor = if (isPlayingThis) accent else Color.White,
-                tintAlpha = if (isPlayingThis) 0.24f else 0.06f,
+                shape = RoundedCornerShape(16.dp),
+                thickness = if (isActive) GlassThickness.REGULAR else GlassThickness.THIN,
+                tintColor = if (isActive) palette.vibrantAccent else palette.mutedMid,
+                tintAlpha = if (isActive) 0.28f else 0.16f,
                 borderWidth = 0.9.dp,
-                accentColor = if (isPlayingThis) accent else Color.White.copy(alpha = 0.25f)
+                accentColor = if (isActive) Color.White.copy(alpha = 0.50f) else Color.White.copy(alpha = 0.28f)
             )
             .clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        TrackArtworkThumbnail(
-            artworkUri = track.artworkUri,
-            accentColor = accent,
-            size = 58.dp,
-            shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp),
-            iconSize = 24.dp,
-            title = track.title,
-            artist = track.artist,
-            trackId = track.id
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(
-            text = track.title,
-            style = MaterialTheme.typography.bodySmall.copy(
-                fontWeight = FontWeight.Bold,
-                color = if (isPlayingThis) Color.White else Color.White.copy(alpha = 0.94f),
-                fontSize = 12.5.sp,
-                lineHeight = 15.sp
-            ),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 6.dp)
-        )
-        if (isPlayingThis) {
-            LiveEqualizerBars(
-                isPlaying = true,
-                color = accent,
-                modifier = Modifier
-                    .padding(end = 10.dp)
-                    .size(width = 14.dp, height = 13.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun SpotifyFeaturedCard(
-    heroTrack: Track,
-    playbackState: PlaybackState,
-    palette: AmbientPalette,
-    isFa: Boolean,
-    hasActiveTrack: Boolean,
-    onPlayOrToggle: () -> Unit,
-    onShuffleNextHero: () -> Unit,
-    onExpandNowPlaying: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val isPlaying = playbackState.status == PlayerStatus.PLAYING &&
-        playbackState.currentTrack?.id == heroTrack.id
-
-    val heroMotion = rememberInfiniteTransition(label = "heroCardMotion")
-    val swayX by heroMotion.animateFloat(
-        initialValue = -6f,
-        targetValue = 6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, easing = FastOutSlowInEasing),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
-        ),
-        label = "heroSwayX"
-    )
-    val swayY by heroMotion.animateFloat(
-        initialValue = -4.5f,
-        targetValue = 4.5f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2800, easing = FastOutSlowInEasing),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
-        ),
-        label = "heroSwayY"
-    )
-    val tilt by heroMotion.animateFloat(
-        initialValue = -1.2f,
-        targetValue = 1.2f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4200, easing = FastOutSlowInEasing),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
-        ),
-        label = "heroTilt"
-    )
-    val glowSweep by heroMotion.animateFloat(
-        initialValue = 0.15f,
-        targetValue = 0.85f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5200, easing = FastOutSlowInEasing),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
-        ),
-        label = "heroGlowSweep"
-    )
-    val playFactor by animateFloatAsState(
-        targetValue = if (isPlaying) 1f else 0f,
-        animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
-        label = "heroPlayFactor"
-    )
-
-    val cardGlowColor = if (palette.isMonochrome) AuraSpotifyGreen else palette.primary.copy(alpha = 1f)
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .liquidGlass(
-                shape = RoundedCornerShape(22.dp),
-                thickness = GlassThickness.THICK,
-                tintColor = cardGlowColor,
-                tintAlpha = if (isPlaying) 0.24f else 0.14f,
-                borderWidth = 1.1.dp,
-                accentColor = cardGlowColor
-            )
-            .clickable {
-                if (hasActiveTrack && playbackState.currentTrack?.id == heroTrack.id) {
-                    onExpandNowPlaying()
-                } else {
-                    onPlayOrToggle()
-                }
-            }
-            .testTag("hero_quick_play_card")
-    ) {
-        // Moving Backlight Glow behind the Featured Card
-        Canvas(modifier = Modifier.matchParentSize()) {
-            val glowCenterX = size.width * (0.18f + 0.55f * glowSweep * playFactor)
-            val glowCenterY = size.height * 0.5f + (swayY * 2f * playFactor)
-            val glowRad = (size.width * 0.65f).coerceAtLeast(120f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        cardGlowColor.copy(alpha = 0.22f + 0.26f * playFactor),
-                        cardGlowColor.copy(alpha = 0.08f + 0.10f * playFactor),
-                        Color.Transparent
-                    ),
-                    center = Offset(glowCenterX, glowCenterY),
-                    radius = glowRad
-                ),
-                center = Offset(glowCenterX, glowCenterY),
-                radius = glowRad
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            modifier = Modifier.size(58.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier.graphicsLayer {
-                    translationX = swayX * playFactor
-                    translationY = swayY * playFactor
-                    rotationZ = tilt * playFactor
-                }
-            ) {
-                TrackArtworkThumbnail(
-                    artworkUri = heroTrack.artworkUri,
-                    accentColor = palette.primary,
-                    size = 76.dp,
-                    shape = RoundedCornerShape(8.dp),
-                    iconSize = 32.dp,
-                    title = heroTrack.title,
-                    artist = heroTrack.artist,
-                    trackId = heroTrack.id
-                )
-            }
-
-            Spacer(modifier = Modifier.width(14.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (isPlaying) {
-                        if (isFa) "در حال پخش" else "NOW PLAYING"
-                    } else {
-                        if (isFa) "پیشنهاد ویژه" else "FEATURED TRACK"
-                    },
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        color = if (isPlaying) AuraSpotifyGreen else TextSecondary,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp,
-                        fontSize = 10.sp
-                    )
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = heroTrack.title,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        fontSize = 16.sp
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = heroTrack.artist,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        color = TextSecondary,
-                        fontSize = 13.sp
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            IconButton(
-                onClick = onShuffleNextHero,
-                modifier = Modifier.size(36.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Shuffle,
-                    contentDescription = "Shuffle Featured",
-                    tint = TextSecondary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(4.dp))
-
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(AuraSpotifyGreen)
-                    .clickable(onClick = onPlayOrToggle)
-                    .testTag("hero_play_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause" else "Play",
-                    tint = Color.Black,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SpotifySectionHeader(
-    title: String,
-    actionText: String? = null,
-    onActionClick: (() -> Unit)? = null
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                fontSize = 20.sp
-            )
-        )
-        if (actionText != null && onActionClick != null) {
-            Text(
-                text = actionText,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    color = TextSecondary,
-                    fontWeight = FontWeight.SemiBold
-                ),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .clickable(onClick = onActionClick)
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun SpotifyAlbumCard(
-    track: Track,
-    accentColor: Color,
-    showDownloadBadge: Boolean,
-    onClick: () -> Unit,
-    onDownloadClick: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .width(142.dp)
-            .clickable(onClick = onClick)
-    ) {
-        Box(modifier = Modifier.size(142.dp)) {
             TrackArtworkThumbnail(
                 artworkUri = track.artworkUri,
-                accentColor = accentColor,
-                size = 142.dp,
-                shape = RoundedCornerShape(8.dp),
-                iconSize = 40.dp,
+                accentColor = palette.vibrantAccent,
+                size = 58.dp,
+                shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp, topEnd = 6.dp, bottomEnd = 6.dp),
+                iconSize = 22.dp,
                 title = track.title,
                 artist = track.artist,
                 trackId = track.id
             )
-            if (showDownloadBadge) {
+            if (isPlaying) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xD9121212))
-                        .clickable(onClick = onDownloadClick),
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp, topEnd = 6.dp, bottomEnd = 6.dp))
+                        .background(Color.Black.copy(alpha = 0.32f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Download,
-                        contentDescription = "Save to device",
-                        tint = Color.White,
-                        modifier = Modifier.size(15.dp)
+                    LiveEqualizerBars(
+                        isPlaying = true,
+                        color = Color.White,
+                        modifier = Modifier.size(width = 14.dp, height = 12.dp)
                     )
                 }
             }
         }
-        Spacer(modifier = Modifier.height(8.dp))
+
         Text(
             text = track.title,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-                fontSize = 13.5.sp
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = track.artist,
-            style = MaterialTheme.typography.bodySmall.copy(
-                color = TextSecondary,
-                fontSize = 12.sp
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            color = Color.White,
+            fontFamily = dualScriptFontFamily(track.title),
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            maxLines = 2,
+            lineHeight = 16.sp,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 10.dp)
         )
     }
 }
 
-private const val SPOTLIGHT_REFRESH_INTERVAL_MS = 30 * 60 * 1000L
-private var cachedSpotlightTracks: List<Track> = emptyList()
-private var cachedSpotlightSlot: Long = -1L
-
 @Composable
-fun HomeCloudflareSpotlightSection(
-    cloudflareTracks: List<Track> = emptyList(),
-    isFa: Boolean = true,
-    onPlayTrack: (Track, List<Track>) -> Unit
+private fun LiquidGlassAlbumCard(
+    track: Track,
+    palette: AmbientPalette,
+    isPlaying: Boolean,
+    onClick: () -> Unit
 ) {
-    val repoTracks by OnlineMusicRepository.onlineTracksFlow.collectAsState()
-    var loadedOnlineTracks by remember {
-        mutableStateOf(OnlineMusicRepository.getMemoryCachedAppTracks())
-    }
-    var currentHalfHourSlot by remember {
-        mutableLongStateOf(System.currentTimeMillis() / SPOTLIGHT_REFRESH_INTERVAL_MS)
-    }
-
-    LaunchedEffect(Unit) {
-        if (loadedOnlineTracks.isEmpty() && repoTracks.isEmpty() && cloudflareTracks.isEmpty()) {
-            val cached = OnlineMusicRepository.loadCachedAppTracksAsync()
-            if (cached.isNotEmpty()) {
-                loadedOnlineTracks = cached
-            } else {
-                try {
-                    val resp = OnlineMusicRepository.fetchFromWorker()
-                    if (resp.tracks.isNotEmpty()) {
-                        loadedOnlineTracks = resp.tracks.map { it.toAppTrack(it.resolvedStreamUrl()) }
-                    }
-                } catch (_: Exception) {}
+    val cardScale by animateFloatAsState(
+        targetValue = if (isPlaying) 1.02f else 1f,
+        animationSpec = LiquidMotion.fluid(),
+        label = "homeCardScale"
+    )
+    Column(
+        modifier = Modifier
+            .width(152.dp)
+            .graphicsLayer {
+                scaleX = cardScale
+                scaleY = cardScale
             }
-        }
-        while (true) {
-            kotlinx.coroutines.delay(30_000L)
-            val newSlot = System.currentTimeMillis() / SPOTLIGHT_REFRESH_INTERVAL_MS
-            if (newSlot != currentHalfHourSlot) {
-                currentHalfHourSlot = newSlot
-            }
-        }
-    }
-
-    val displayPool = when {
-        repoTracks.isNotEmpty() -> repoTracks
-        loadedOnlineTracks.isNotEmpty() -> loadedOnlineTracks
-        else -> cloudflareTracks
-    }
-
-    val spotlightTracks = remember(displayPool.isNotEmpty(), currentHalfHourSlot) {
-        if (cachedSpotlightTracks.isNotEmpty() && cachedSpotlightSlot == currentHalfHourSlot) {
-            cachedSpotlightTracks
-        } else if (displayPool.isEmpty()) {
-            cachedSpotlightTracks
-        } else {
-            val next = displayPool.shuffled(java.util.Random(currentHalfHourSlot)).take(14)
-            cachedSpotlightTracks = next
-            cachedSpotlightSlot = currentHalfHourSlot
-            next
-        }
-    }
-
-    if (spotlightTracks.isNotEmpty()) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            SpotifySectionHeader(
-                title = if (isFa) "پیشنهاد امروز برای شما" else "Made For You Today"
+            .iosTouchFlex(pressedScale = 0.96f)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
             )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                items(spotlightTracks, key = { "home_cf_${it.id}" }) { track ->
-                    SpotifyAlbumCard(
-                        track = track,
-                        accentColor = AuraSpotifyGreen,
-                        showDownloadBadge = false,
-                        onClick = { onPlayTrack(track, spotlightTracks) },
-                        onDownloadClick = {}
+    ) {
+        // Square Glass-Framed Album Cover (Matching Screenshot 2)
+        Box(
+            modifier = Modifier
+                .size(152.dp)
+                .liquidGlass(
+                    shape = RoundedCornerShape(20.dp),
+                    thickness = GlassThickness.THIN,
+                    tintColor = palette.mutedMid,
+                    tintAlpha = 0.18f,
+                    borderWidth = 1.dp,
+                    accentColor = Color.White.copy(alpha = 0.32f)
+                )
+                .padding(7.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            TrackArtworkThumbnail(
+                artworkUri = track.artworkUri,
+                accentColor = palette.vibrantAccent,
+                size = 138.dp,
+                shape = RoundedCornerShape(14.dp),
+                iconSize = 36.dp,
+                title = track.title,
+                artist = track.artist,
+                trackId = track.id
+            )
+            if (isPlaying) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.56f))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.45f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    LiveEqualizerBars(
+                        isPlaying = true,
+                        color = Color.White,
+                        modifier = Modifier.size(width = 13.dp, height = 11.dp)
                     )
                 }
             }
         }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+            text = track.title,
+            color = Color.White,
+            fontFamily = dualScriptFontFamily(track.title),
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
+            modifier = Modifier.padding(horizontal = 2.dp)
+        )
+        Text(
+            text = track.artist,
+            color = Color.White.copy(alpha = 0.68f),
+            fontFamily = dualScriptFontFamily(track.artist),
+            fontWeight = FontWeight.Medium,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp)
+        )
     }
 }
-

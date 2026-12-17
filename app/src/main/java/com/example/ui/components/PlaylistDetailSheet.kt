@@ -60,7 +60,6 @@ import coil.ImageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import coil.size.Size as CoilSize
-import com.example.OnlineMusicRepository
 import com.example.audio.AmbientPalette
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
@@ -294,17 +293,8 @@ fun PlaylistDetailSheet(
         allTracks.forEach { trackMap[it.id] = it; trackMap[it.id.removePrefix("online_")] = it }
         favoriteTracks.forEach { trackMap.putIfAbsent(it.id, it); trackMap.putIfAbsent(it.id.removePrefix("online_"), it) }
         storedLikedTracks.forEach { trackMap.putIfAbsent(it.id, it); trackMap.putIfAbsent(it.id.removePrefix("online_"), it) }
-        try {
-            OnlineMusicRepository.getMemoryCachedAppTracks().forEach {
-                trackMap.putIfAbsent(it.id, it)
-                trackMap.putIfAbsent(it.id.removePrefix("online_"), it)
-            }
-        } catch (_: Exception) {}
-
         val resolved = playlist.trackIds.mapNotNull { id ->
-            trackMap[id]
-                ?: trackMap[id.removePrefix("online_")]
-                ?: try { OnlineMusicRepository.findTrackById(id) } catch (_: Exception) { null }
+            trackMap[id] ?: trackMap[id.removePrefix("online_")]
         }.distinctBy { it.id }
 
         if (isLikedPlaylist && resolved.isEmpty() && storedLikedTracks.isNotEmpty()) {

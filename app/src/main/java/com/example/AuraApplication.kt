@@ -1,7 +1,6 @@
 package com.example
 
 import android.app.Application
-import android.graphics.Bitmap
 import android.os.StrictMode
 import coil.Coil
 import coil.ImageLoader
@@ -17,9 +16,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import okhttp3.Dispatcher
-import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
 
 class AuraApplication : Application(), ImageLoaderFactory {
     val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -33,12 +29,10 @@ class AuraApplication : Application(), ImageLoaderFactory {
 
     val globalImageLoader: ImageLoader by lazy {
         ImageLoader.Builder(this)
-            .okHttpClient(com.example.network.CloudflareNetworkStack.okHttpClient)
-            .respectCacheHeaders(false)
             .allowHardware(true)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
-            .networkCachePolicy(CachePolicy.ENABLED)
+            .networkCachePolicy(CachePolicy.DISABLED)
             .memoryCache {
                 MemoryCache.Builder(this)
                     .maxSizePercent(0.25)
@@ -46,11 +40,11 @@ class AuraApplication : Application(), ImageLoaderFactory {
             }
             .diskCache {
                 DiskCache.Builder()
-                    .directory(cacheDir.resolve("aura_webp_cache"))
-                    .maxSizeBytes(150L * 1024L * 1024L)
+                    .directory(cacheDir.resolve("aura_local_art_cache"))
+                    .maxSizeBytes(120L * 1024L * 1024L)
                     .build()
             }
-            .crossfade(200)
+            .crossfade(160)
             .build()
     }
 
@@ -61,21 +55,6 @@ class AuraApplication : Application(), ImageLoaderFactory {
         instance = this
         Coil.setImageLoader(globalImageLoader)
         com.example.data.model.UserTrackMetadataStore.init(this)
-        entitlementManager.refreshRemoteConfig()
-
-        // بارگذاری فوری کاتالوگ از catalog_cache.json در کسری از ثانیه و همگام‌سازی بی‌صدا فقط یک بار در هر نشست
-        applicationScope.launch(Dispatchers.IO) {
-            try {
-                OnlineMusicRepository.loadCachedAppTracksAsync()
-                OnlineMusicRepository.syncCatalogOncePerSession()
-            } catch (_: Throwable) {}
-        }
-
-        // راه‌اندازی تپسل با کلید خالی (بعداً کلید واقعی تپسل را اینجا قرار بده)
-        com.example.monetization.TapsellPlus.initialize(
-            context = this,
-            appKey = "" // TODO: Insert Tapsell AppKey here
-        )
 
         if (BuildConfig.DEBUG) {
             StrictMode.setThreadPolicy(
@@ -95,7 +74,7 @@ class AuraApplication : Application(), ImageLoaderFactory {
             )
         }
 
-        // Initialize database defaults and analysis asynchronously off the main thread
+        // Initialize local database defaults and audio analysis off the main thread
         applicationScope.launch(Dispatchers.IO) {
             repository.initDefaultDataIfNeeded()
             audioAnalysisEngine.start(applicationScope)

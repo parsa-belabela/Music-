@@ -3,45 +3,42 @@ package com.example
 import com.example.data.model.LyricsLine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 
 data class LyricLine(
     val timeMs: Long,
     val text: String
 )
 
+/**
+ * Dedicated online Lyrics API client (LRCLIB ONLY).
+ * All audio playback, covers, and discovery remain 100% local-first.
+ */
 object LyricsRepository {
 
-    private fun fetchJsonWithWorkerFallback(rawUrl: String): String {
-        val directClient = com.example.network.CloudflareNetworkStack.auxiliaryClient
-        try {
-            val directReq = okhttp3.Request.Builder()
-                .url(rawUrl)
-                .header("User-Agent", "AuraMusicPlayer/2.0 (https://lrclib.net)")
-                .get()
-                .build()
-            directClient.newCall(directReq).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val text = resp.body?.string().orEmpty()
-                    if (text.isNotBlank()) return text
-                }
-            }
-        } catch (_: Exception) {}
+    private val lyricsHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
 
-        // Fallback via Cloudflare Worker /proxy when direct connection is filtered without VPN
+    private fun fetchJsonDirect(rawUrl: String): String {
         return try {
-            val proxied = com.example.network.CloudflareNetworkStack.toProxiedUrl(rawUrl)
-            val proxyReq = okhttp3.Request.Builder()
-                .url(proxied)
-                .header("User-Agent", com.example.network.CloudflareNetworkStack.BROWSER_USER_AGENT)
+            val req = Request.Builder()
+                .url(rawUrl)
+                .header("User-Agent", "AuraMusicPlayer/2.6 (https://lrclib.net)")
                 .header("Accept", "application/json")
                 .get()
                 .build()
-            com.example.network.CloudflareNetworkStack.apiClient.newCall(proxyReq).execute().use { resp ->
+            lyricsHttpClient.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
             }
         } catch (_: Exception) {
@@ -49,7 +46,6 @@ object LyricsRepository {
         }
     }
 
-    // دریافت متن کامل و هماهنگ آهنگ از LRCLIB (با تایم‌اوت کوتاه و فالبک پروکسی کلادفلر بدون فیلترشکن)
     suspend fun fetchLyrics(artist: String, trackName: String, durationSec: Int): List<LyricLine> = withContext(Dispatchers.IO) {
         val lyricsList = mutableListOf<LyricLine>()
         try {
@@ -61,7 +57,7 @@ object LyricsRepository {
             val urlStr = "https://lrclib.net/api/get?artist_name=$encodedArtist&track_name=$encodedTrack&duration=$durationSec"
 
             try {
-                val responseText = fetchJsonWithWorkerFallback(urlStr)
+                val responseText = fetchJsonDirect(urlStr)
                 if (responseText.isNotBlank()) {
                     val json = JSONObject(responseText)
                     val syncedLyrics = json.optString("syncedLyrics", "")
@@ -86,7 +82,7 @@ object LyricsRepository {
 
             for (searchUrl in searchUrls) {
                 try {
-                    val searchRes = fetchJsonWithWorkerFallback(searchUrl)
+                    val searchRes = fetchJsonDirect(searchUrl)
                     if (searchRes.isNotBlank()) {
                         val arr = JSONArray(searchRes)
                         for (i in 0 until arr.length()) {
@@ -115,7 +111,6 @@ object LyricsRepository {
         listOf(LyricLine(0L, "متنی برای این آهنگ یافت نشد."))
     }
 
-    // تبدیل متن زمان‌دار استاندارد LRC به لیست قابل نمایش در اپ
     fun parseSyncedLyrics(synced: String): List<LyricLine> {
         val list = mutableListOf<LyricLine>()
         val pattern = Regex("\\[(\\d{2}):(\\d{2})\\.(\\d{2,3})\\](.*)")
@@ -137,31 +132,19 @@ object LyricsRepository {
         return list
     }
 
-    // تبدیل به LyricsLine استاندارد پلیر اصلی
     fun toPlayerLyricsLines(lines: List<LyricLine>, trackDurationMs: Long): List<LyricsLine> {
         if (lines.isEmpty()) return emptyList()
         if (lines.size == 1 && lines[0].text == "متنی برای این آهنگ یافت نشد.") {
-            return listOf(
-                LyricsLine(
-                    timestampMs = 0L,
-                    text = lines[0].text
-                )
-            )
+            return listOf(LyricsLine(timestampMs = 0L, text = lines[0].text))
         }
         val isPlainOnly = lines.all { it.timeMs == 0L }
         val safeTotalDuration = trackDurationMs.coerceAtLeast(lines.size * 3500L)
         return lines.mapIndexed { idx, item ->
             if (isPlainOnly) {
                 val step = safeTotalDuration / lines.size.coerceAtLeast(1)
-                LyricsLine(
-                    timestampMs = idx * step,
-                    text = item.text
-                )
+                LyricsLine(timestampMs = idx * step, text = item.text)
             } else {
-                LyricsLine(
-                    timestampMs = item.timeMs,
-                    text = item.text
-                )
+                LyricsLine(timestampMs = item.timeMs, text = item.text)
             }
         }
     }

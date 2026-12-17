@@ -81,7 +81,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
-import com.example.OnlineMusicRepository
 import com.example.audio.AmbientPalette
 import com.example.buildAuraCoverImageRequest
 import com.example.data.model.LyricsDisplayMode
@@ -92,7 +91,9 @@ import com.example.ui.theme.AuraSurface
 import com.example.ui.theme.AuraSurfaceElevated
 import com.example.ui.theme.GlassThickness
 import com.example.ui.theme.LiquidMotion
+import com.example.ui.theme.PlusJakartaFontFamily
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.VazirmatnFontFamily
 import com.example.ui.theme.liquidGlass
 import com.example.util.SongShareCardGenerator
 import com.example.util.StoryBackgroundStyle
@@ -636,7 +637,7 @@ fun LyricsView(
                     label = "appleMusicLyricScale"
                 )
 
-                val lineFontFamily = if (isLinePersian) StoryVazirmatnFontFamily else StoryIosSansFontFamily
+                val lineFontFamily = if (isLinePersian) VazirmatnFontFamily else PlusJakartaFontFamily
 
                 val rowBgBrush = if (isSelected) {
                     Brush.horizontalGradient(
@@ -860,16 +861,11 @@ fun LyricsView(
             }
         }
 
-        // Single clean Expand / Collapse Fullscreen Lyrics button (all other top toolbar clutter removed)
+        // Single clean Expand / Collapse Fullscreen Lyrics button (48dp accessible touch target)
         Box(
             modifier = Modifier
                 .align(if (isSongPersian) Alignment.TopStart else Alignment.TopEnd)
-                .padding(top = 6.dp, start = 4.dp, end = 4.dp)
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.12f))
-                .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                .testTag("lyrics_fullscreen_toggle_button"),
+                .padding(top = 2.dp),
             contentAlignment = Alignment.Center
         ) {
             IconButton(
@@ -877,14 +873,23 @@ fun LyricsView(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     toggleFullscreenAction()
                 },
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.testTag("lyrics_fullscreen_toggle_button")
             ) {
-                Icon(
-                    imageVector = if (isCinematicFullscreen) Icons.Default.CloseFullscreen else Icons.Default.Fullscreen,
-                    contentDescription = if (isCinematicFullscreen) "Exit Fullscreen Lyrics" else "Fullscreen Lyrics",
-                    tint = Color.White.copy(alpha = 0.90f),
-                    modifier = Modifier.size(18.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.24f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isCinematicFullscreen) Icons.Default.CloseFullscreen else Icons.Default.Fullscreen,
+                        contentDescription = if (isCinematicFullscreen) "Exit Fullscreen Lyrics" else "Fullscreen Lyrics",
+                        tint = Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
 
@@ -998,13 +1003,13 @@ fun LyricsView(
             .filter { it.isNotEmpty() }
 
         val fallbackTrack = remember(activeTrack, activeTrackId) {
-            activeTrack ?: OnlineMusicRepository.findTrackById(activeTrackId) ?: Track(
+            activeTrack ?: Track(
                 id = activeTrackId.ifBlank { "aura_track" },
                 title = "Aura Music",
                 artist = "Aura Artist",
                 album = "Single",
                 durationMs = 208000L,
-                streamUrl = "",
+                uri = "",
                 artworkUri = ""
             )
         }
@@ -1039,12 +1044,7 @@ fun InteractiveStoryPreviewDialog(
     val currentStyle = remember(styleIndex) { StoryBackgroundStyle.fromIndex(styleIndex) }
 
     val coverUrl = remember(track) {
-        track.coverBig?.takeIf { it.isNotBlank() }
-            ?: OnlineMusicRepository.getBigCoverUrlForTrack(
-                trackId = track.id,
-                fallbackUrl = track.artworkUri,
-                artistName = track.artist
-            )
+        track.artworkUri?.takeIf { it.isNotBlank() && !it.startsWith("http", ignoreCase = true) }.orEmpty()
     }
 
     val coverRequest = remember(track.id, coverUrl) {

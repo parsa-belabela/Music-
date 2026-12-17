@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
-import com.example.RealAlbumRegistry
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
@@ -184,34 +183,34 @@ object SmartTrackMetadataResolver {
         val titleIsKnown = knownArtists.any { titleLower.contains(it) || it.contains(titleLower) }
 
         if (matchedAlbumForTitle != null && !artistIsKnown) {
-            // Title در واقع اسم آلبوم است و Artist در واقع نام آهنگ است!
             val actualTitle = artist
             val actualAlbumKey = matchedAlbumForTitle
             val recoveredArtist = albumToArtistMap[actualAlbumKey] ?: artist
-            val resolvedAlbumName = RealAlbumRegistry.resolveAlbum(actualTitle, recoveredArtist, actualAlbumKey)
+            val resolvedAlbumName = actualAlbumKey.split(" ").joinToString(" ") { w ->
+                w.replaceFirstChar { it.uppercase() }
+            }
 
             title = actualTitle
             artist = recoveredArtist
             album = resolvedAlbumName
         } else if (matchedAlbumForArtist != null && !titleIsKnown) {
-            // Artist در واقع اسم آلبوم است و Title نام آهنگ است!
             val actualTitle = title
             val actualAlbumKey = matchedAlbumForArtist
             val recoveredArtist = albumToArtistMap[actualAlbumKey] ?: "Unknown Artist"
-            val resolvedAlbumName = RealAlbumRegistry.resolveAlbum(actualTitle, recoveredArtist, actualAlbumKey)
+            val resolvedAlbumName = actualAlbumKey.split(" ").joinToString(" ") { w ->
+                w.replaceFirstChar { it.uppercase() }
+            }
 
             title = actualTitle
             artist = recoveredArtist
             album = resolvedAlbumName
         } else if (titleIsKnown && !artistIsKnown) {
-            // Title اسم خواننده است و Artist اسم آهنگ است! (مثلاً Title="Kanye West", Artist="Stronger")
             val temp = title
             title = artist
             artist = temp
         }
 
-        // آلبوم را از رجیستری هوشمند اعتبارسنجی و تکمیل می‌کنیم
-        val finalAlbum = RealAlbumRegistry.resolveAlbum(title = title, artist = artist, rawAlbum = album)
+        val finalAlbum = album.ifBlank { "Single" }
 
         return CleanedMetadata(
             title = title.ifBlank { rawTitle },

@@ -54,15 +54,13 @@ data class Track(
         }
 
     val coverSmall: String?
-        get() = com.example.OnlineMusicRepository.getSmallCoverUrlForTrack(id, artworkUri)
-            .ifBlank { artworkUri }
+        get() = artworkUri?.takeIf { it.isNotBlank() && !it.startsWith("http", ignoreCase = true) }
 
     val cover_small: String?
         get() = coverSmall
 
     val coverBig: String?
-        get() = com.example.OnlineMusicRepository.getBigCoverUrlForTrack(id, artworkUri)
-            .ifBlank { artworkUri }
+        get() = artworkUri?.takeIf { it.isNotBlank() && !it.startsWith("http", ignoreCase = true) }
 
     val cover_big: String?
         get() = coverBig

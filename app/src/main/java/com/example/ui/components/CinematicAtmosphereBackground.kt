@@ -11,6 +11,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import com.example.audio.AmbientPalette
@@ -20,72 +22,72 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Apple iOS 26 Dynamic Animated Mesh Gradient Background for Now Playing:
- * - Extracts 4 luminous orbiting radial color fields from the active album cover
- * - Smooth 800ms color crossfade when switching tracks
- * - Adaptive dark readability scrim so white typography always hits AAA legibility
+ * Living Cover-Derived Ambient Aurora Background used across Home, Library, Search,
+ * Playlists, Wrapped, Settings, and Now Playing.
+ * - Cross-fades smoothly over ~600ms whenever the active track's artwork palette changes.
+ * - Uses strict clamped dominantDark / mutedMid / vibrantAccent fields so white typography
+ *   always remains crystal-clear and AAA-legible on every album cover.
  */
 @Composable
-fun CinematicAtmosphereBackground(
-    track: Track?,
+fun AuraAmbientBackground(
     palette: AmbientPalette,
-    analysisDataProvider: () -> AudioAnalysisData = { AudioAnalysisData() },
-    glowStrength: Float = 1.0f,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    intensity: Float = 0.85f,
+    showSilkWaves: Boolean = false
 ) {
-    val rawPrimary = if (palette.isMonochrome) Color(0xFF1ED760) else palette.primary.copy(alpha = 1f)
-    val rawSecondary = if (palette.isMonochrome) Color(0xFF14833B) else palette.secondary.copy(alpha = 1f)
-    val rawAccent = if (palette.isMonochrome) Color(0xFF38BDF8) else palette.accent.copy(alpha = 1f)
-    val rawFourth = lerp(rawPrimary, Color(0xFF7C3AED), 0.42f)
+    val dominantDark by animateColorAsState(
+        targetValue = palette.dominantDark,
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "ambientDominantDark"
+    )
+    val mutedMid by animateColorAsState(
+        targetValue = palette.mutedMid,
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "ambientMutedMid"
+    )
+    val vibrantAccent by animateColorAsState(
+        targetValue = palette.vibrantAccent,
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "ambientVibrantAccent"
+    )
+    val accentHighlight by animateColorAsState(
+        targetValue = palette.accent,
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "ambientAccentHighlight"
+    )
+    val richBase by animateColorAsState(
+        targetValue = palette.richBlack,
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "ambientRichBase"
+    )
 
-    val primaryColor by animateColorAsState(
-        targetValue = lerp(Color(0xFF121521), rawPrimary, (0.86f * glowStrength).coerceIn(0.45f, 0.94f)),
-        animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing),
-        label = "npBgPrimary"
-    )
-    val secondaryColor by animateColorAsState(
-        targetValue = lerp(Color(0xFF0B0E17), rawSecondary, (0.76f * glowStrength).coerceIn(0.35f, 0.88f)),
-        animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing),
-        label = "npBgSecondary"
-    )
-    val accentColor by animateColorAsState(
-        targetValue = lerp(Color(0xFF0A0D16), rawAccent, (0.72f * glowStrength).coerceIn(0.32f, 0.85f)),
-        animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing),
-        label = "npBgAccent"
-    )
-    val fourthColor by animateColorAsState(
-        targetValue = lerp(Color(0xFF090C15), rawFourth, (0.64f * glowStrength).coerceIn(0.28f, 0.78f)),
-        animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing),
-        label = "npBgFourth"
-    )
-
-    val infiniteTransition = rememberInfiniteTransition(label = "npMeshMotion")
-    val phase1 by infiniteTransition.animateFloat(
+    val infiniteTransition = rememberInfiniteTransition(label = "auraAmbientBreath")
+    val drift1 by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = (2f * Math.PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12000, easing = LinearEasing),
+            animation = tween(durationMillis = 16000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "npPhase1"
+        label = "ambientDrift1"
     )
-    val phase2 by infiniteTransition.animateFloat(
+    val drift2 by infiniteTransition.animateFloat(
         initialValue = (2f * Math.PI).toFloat(),
         targetValue = 0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 16500, easing = LinearEasing),
+            animation = tween(durationMillis = 22000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "npPhase2"
+        label = "ambientDrift2"
     )
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.15f,
+    val breath by infiniteTransition.animateFloat(
+        initialValue = 0.94f,
+        targetValue = 1.08f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4200, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 5600, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "npPulseScale"
+        label = "ambientBreath"
     )
 
     Canvas(
@@ -98,33 +100,29 @@ fun CinematicAtmosphereBackground(
         val w = size.width
         val h = size.height
         val minDim = size.minDimension.coerceAtLeast(1f)
-        val analysis = analysisDataProvider()
-        val audioBoost = (analysis.haloExpansion * 0.30f).coerceIn(0f, 0.34f)
-        val scaleFactor = pulseScale + audioBoost
+        val clampedIntensity = intensity.coerceIn(0.45f, 1.1f)
 
-        // Opaque midnight base canvas
-        drawRect(color = Color(0xFF070911))
-
+        // Base atmospheric gradient anchored by dominantDark & richBase
         drawRect(
             brush = Brush.verticalGradient(
                 colorStops = arrayOf(
-                    0.0f to lerp(Color(0xFF0D101B), primaryColor, 0.56f),
-                    0.48f to lerp(Color(0xFF090C15), secondaryColor, 0.38f),
-                    1.0f to Color(0xFF06080F)
+                    0.0f to lerp(richBase, dominantDark, 0.92f),
+                    0.45f to lerp(richBase, mutedMid, 0.45f),
+                    1.0f to lerp(Color(0xFF04080D), dominantDark, 0.58f)
                 )
             )
         )
 
-        // Orb 1: Primary Upper-Center Artwork Radiance
-        val orb1X = w * (0.48f + 0.24f * cos(phase1))
-        val orb1Y = h * (0.28f + 0.11f * sin(phase1))
-        val orb1R = (minDim * 0.98f * scaleFactor).coerceAtLeast(140f)
+        // Aurora Field 1 — Upper-left / center-top lush glow
+        val orb1X = w * (0.28f + 0.16f * cos(drift1))
+        val orb1Y = h * (0.20f + 0.08f * sin(drift1))
+        val orb1R = (minDim * 1.10f * breath).coerceAtLeast(180f)
         drawCircle(
             brush = Brush.radialGradient(
-                listOf(
-                    primaryColor.copy(alpha = (0.82f + audioBoost * 0.3f).coerceIn(0f, 0.94f)),
-                    primaryColor.copy(alpha = 0.36f),
-                    Color.Transparent
+                colorStops = arrayOf(
+                    0.0f to vibrantAccent.copy(alpha = (0.46f * clampedIntensity).coerceIn(0f, 0.62f)),
+                    0.48f to mutedMid.copy(alpha = (0.28f * clampedIntensity).coerceIn(0f, 0.42f)),
+                    1.0f to Color.Transparent
                 ),
                 center = Offset(orb1X, orb1Y),
                 radius = orb1R
@@ -133,16 +131,16 @@ fun CinematicAtmosphereBackground(
             radius = orb1R
         )
 
-        // Orb 2: Secondary Sweeping Left Field
-        val orb2X = w * (0.20f + 0.28f * sin(phase2))
-        val orb2Y = h * (0.18f + 0.14f * cos(phase2))
-        val orb2R = (minDim * 0.88f * (1.96f - pulseScale * 0.8f)).coerceAtLeast(120f)
+        // Aurora Field 2 — Mid-right luminous sweep
+        val orb2X = w * (0.82f + 0.14f * sin(drift2))
+        val orb2Y = h * (0.44f + 0.10f * cos(drift2))
+        val orb2R = (minDim * 0.96f * (2.0f - breath)).coerceAtLeast(160f)
         drawCircle(
             brush = Brush.radialGradient(
-                listOf(
-                    secondaryColor.copy(alpha = 0.66f),
-                    secondaryColor.copy(alpha = 0.22f),
-                    Color.Transparent
+                colorStops = arrayOf(
+                    0.0f to accentHighlight.copy(alpha = (0.34f * clampedIntensity).coerceIn(0f, 0.52f)),
+                    0.52f to mutedMid.copy(alpha = (0.20f * clampedIntensity).coerceIn(0f, 0.34f)),
+                    1.0f to Color.Transparent
                 ),
                 center = Offset(orb2X, orb2Y),
                 radius = orb2R
@@ -151,16 +149,16 @@ fun CinematicAtmosphereBackground(
             radius = orb2R
         )
 
-        // Orb 3: Accent Right/Mid Glow
-        val orb3X = w * (0.78f + 0.22f * cos(phase2 + 1.2f))
-        val orb3Y = h * (0.50f + 0.12f * sin(phase1 + 0.8f))
-        val orb3R = (minDim * 0.82f * scaleFactor).coerceAtLeast(100f)
+        // Aurora Field 3 — Lower ambient depth behind mini-player & bottom dock
+        val orb3X = w * (0.45f + 0.20f * cos(drift2 + 1.4f))
+        val orb3Y = h * (0.82f + 0.07f * sin(drift1 + 1.1f))
+        val orb3R = (minDim * 0.92f).coerceAtLeast(150f)
         drawCircle(
             brush = Brush.radialGradient(
-                listOf(
-                    accentColor.copy(alpha = 0.56f),
-                    accentColor.copy(alpha = 0.18f),
-                    Color.Transparent
+                colorStops = arrayOf(
+                    0.0f to mutedMid.copy(alpha = (0.42f * clampedIntensity).coerceIn(0f, 0.55f)),
+                    0.6f to dominantDark.copy(alpha = 0.24f),
+                    1.0f to Color.Transparent
                 ),
                 center = Offset(orb3X, orb3Y),
                 radius = orb3R
@@ -169,33 +167,101 @@ fun CinematicAtmosphereBackground(
             radius = orb3R
         )
 
-        // Orb 4: Deep Lower Ambient Depth
-        val orb4X = w * (0.36f + 0.26f * cos(phase1 + 2.4f))
-        val orb4Y = h * (0.78f + 0.10f * sin(phase2 + 1.7f))
-        val orb4R = (minDim * 0.86f).coerceAtLeast(110f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                listOf(
-                    fourthColor.copy(alpha = 0.44f),
-                    Color.Transparent
+        // Optional flowing silk aurora ribbons & micro-bokeh for Now Playing
+        if (showSilkWaves) {
+            val wave1 = Path().apply {
+                moveTo(-w * 0.15f, h * (0.58f + 0.04f * sin(drift1)))
+                cubicTo(
+                    w * 0.28f, h * (0.32f + 0.05f * cos(drift1)),
+                    w * 0.66f, h * (0.46f - 0.04f * sin(drift2)),
+                    w * 1.15f, h * (0.14f + 0.04f * cos(drift2))
+                )
+            }
+            drawPath(
+                path = wave1,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        vibrantAccent.copy(alpha = 0.28f),
+                        accentHighlight.copy(alpha = 0.24f),
+                        Color.Transparent
+                    )
                 ),
-                center = Offset(orb4X, orb4Y),
-                radius = orb4R
-            ),
-            center = Offset(orb4X, orb4Y),
-            radius = orb4R
-        )
+                style = Stroke(width = minDim * 0.20f)
+            )
 
-        // Adaptive bottom contrast scrim so white transport controls always pop cleanly
+            val wave2 = Path().apply {
+                moveTo(-w * 0.10f, h * (0.38f + 0.03f * cos(drift2)))
+                cubicTo(
+                    w * 0.35f, h * (0.64f + 0.04f * sin(drift1)),
+                    w * 0.72f, h * (0.28f + 0.05f * cos(drift1)),
+                    w * 1.12f, h * (0.54f - 0.03f * sin(drift2))
+                )
+            }
+            drawPath(
+                path = wave2,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        accentHighlight.copy(alpha = 0.20f),
+                        vibrantAccent.copy(alpha = 0.22f),
+                        Color.Transparent
+                    )
+                ),
+                style = Stroke(width = minDim * 0.13f)
+            )
+
+            // Subtle atmospheric bokeh specks
+            val specks = listOf(
+                Triple(0.16f, 0.26f, 3.5f),
+                Triple(0.84f, 0.22f, 2.8f),
+                Triple(0.32f, 0.15f, 2.2f),
+                Triple(0.76f, 0.60f, 3.2f),
+                Triple(0.14f, 0.64f, 2.5f)
+            )
+            specks.forEachIndexed { idx, (px, py, radiusPx) ->
+                val sx = w * (px + 0.018f * cos(drift1 + idx * 1.3f))
+                val sy = h * (py + 0.015f * sin(drift2 + idx * 0.9f))
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.22f),
+                    radius = radiusPx * density,
+                    center = Offset(sx, sy)
+                )
+            }
+        }
+
+        // Subtle readability scrim so white typography & glass specular rims stay crisp everywhere
         drawRect(
             brush = Brush.verticalGradient(
                 colorStops = arrayOf(
-                    0.0f to Color.Black.copy(alpha = 0.18f),
-                    0.50f to Color.Transparent,
-                    0.82f to Color.Black.copy(alpha = 0.34f),
-                    1.0f to Color.Black.copy(alpha = 0.58f)
+                    0.0f to Color.Black.copy(alpha = 0.14f),
+                    0.45f to Color.Transparent,
+                    0.82f to Color.Black.copy(alpha = 0.22f),
+                    1.0f to Color.Black.copy(alpha = 0.42f)
                 )
             )
         )
     }
+}
+
+/**
+ * Full-screen Cover-Derived Aurora Mesh Background for Now Playing,
+ * enhanced with gentle audio-reactive breathing and flowing silk aurora ribbons.
+ */
+@Composable
+fun CinematicAtmosphereBackground(
+    track: Track?,
+    palette: AmbientPalette,
+    analysisDataProvider: () -> AudioAnalysisData = { AudioAnalysisData() },
+    glowStrength: Float = 1.0f,
+    modifier: Modifier = Modifier
+) {
+    val analysis = analysisDataProvider()
+    val reactiveBoost = (analysis.haloExpansion * 0.18f).coerceIn(0f, 0.22f)
+    AuraAmbientBackground(
+        palette = palette,
+        modifier = modifier,
+        intensity = (0.92f * glowStrength + reactiveBoost).coerceIn(0.55f, 1.10f),
+        showSilkWaves = true
+    )
 }

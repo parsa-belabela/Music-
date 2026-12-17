@@ -25,7 +25,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.OnlineMusicRepository
 import com.example.audio.AmbientPalette
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
@@ -125,7 +124,6 @@ fun PlaylistsScreen(
     var playlistToRename by remember { mutableStateOf<Playlist?>(null) }
     var renamePlaylistNewName by remember { mutableStateOf("") }
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
-    var playlistSearchQuery by remember { mutableStateOf("") }
     var isEditMode by remember { mutableStateOf(false) }
     val lang = settings.language
     val isFa = lang == AppLanguage.PERSIAN
@@ -136,8 +134,7 @@ fun PlaylistsScreen(
             showSongPickerForNewPlaylist ||
             targetPlaylistForAdding != null ||
             playlistToRename != null ||
-            isEditMode ||
-            playlistSearchQuery.isNotBlank()
+            isEditMode
     ) {
         when {
             playlistForMoreSheet != null -> playlistForMoreSheet = null
@@ -146,7 +143,6 @@ fun PlaylistsScreen(
             targetPlaylistForAdding != null -> targetPlaylistForAdding = null
             playlistToRename != null -> playlistToRename = null
             isEditMode -> isEditMode = false
-            playlistSearchQuery.isNotBlank() -> playlistSearchQuery = ""
         }
     }
 
@@ -163,13 +159,7 @@ fun PlaylistsScreen(
         )
     }
 
-    val filteredPlaylists = remember(sortedPlaylists, playlistSearchQuery) {
-        if (playlistSearchQuery.isBlank()) sortedPlaylists
-        else {
-            val q = playlistSearchQuery.trim().lowercase()
-            sortedPlaylists.filter { it.name.lowercase().contains(q) }
-        }
-    }
+    val filteredPlaylists = sortedPlaylists
 
     if (selectedPlaylist != null) {
         PlaylistDetailSheet(
@@ -294,50 +284,7 @@ fun PlaylistsScreen(
             }
         }
 
-        // 2. Optical Liquid Glass Search in Playlists (Zero Emojis)
-        if (playlists.size > 2) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp)
-                    .liquidGlass(
-                        shape = RoundedCornerShape(16.dp),
-                        thickness = GlassThickness.REGULAR,
-                        tintColor = Color.White,
-                        tintAlpha = 0.06f,
-                        borderWidth = 0.9.dp
-                    )
-            ) {
-                OutlinedTextField(
-                    value = playlistSearchQuery,
-                    onValueChange = { playlistSearchQuery = it },
-                    placeholder = {
-                        Text(
-                            text = if (isFa) "جستجوی پلی‌لیست..." else "Find in playlists...",
-                            color = Color.White.copy(alpha = 0.50f),
-                            fontSize = 14.sp
-                        )
-                    },
-                    leadingIcon = {
-                        AppleSearchMagnifierIcon(tint = Color.White.copy(alpha = 0.55f), size = 18.dp)
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        focusedBorderColor = Color.Transparent,
-                        unfocusedBorderColor = Color.Transparent,
-                        cursorColor = AppleMusicCrimson
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        // 3. Playlists List
+        // 2. Playlists List (Search bar removed per Aura Master Spec)
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
@@ -423,17 +370,8 @@ fun PlaylistsScreen(
                         allTracks.forEach { combinedPool[it.id] = it; combinedPool[it.id.removePrefix("online_")] = it }
                         favoriteTracks.forEach { combinedPool.putIfAbsent(it.id, it); combinedPool.putIfAbsent(it.id.removePrefix("online_"), it) }
                         storedLikedTracks.forEach { combinedPool.putIfAbsent(it.id, it); combinedPool.putIfAbsent(it.id.removePrefix("online_"), it) }
-                        try {
-                            OnlineMusicRepository.getMemoryCachedAppTracks().forEach {
-                                combinedPool.putIfAbsent(it.id, it)
-                                combinedPool.putIfAbsent(it.id.removePrefix("online_"), it)
-                            }
-                        } catch (_: Exception) {}
-
                         val resolved = pl.trackIds.mapNotNull { id ->
-                            combinedPool[id]
-                                ?: combinedPool[id.removePrefix("online_")]
-                                ?: try { OnlineMusicRepository.findTrackById(id) } catch (_: Exception) { null }
+                            combinedPool[id] ?: combinedPool[id.removePrefix("online_")]
                         }.distinctBy { it.id }
 
                         if (isLikedPlaylist && resolved.isEmpty() && storedLikedTracks.isNotEmpty()) {

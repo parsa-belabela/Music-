@@ -16,12 +16,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.example.OnlineMusicRepository
 import com.example.rememberAuraCoverRequest
 
 /**
- * High-performance, memory-efficient artwork thumbnail with persistent private disk cache
- * bound strictly to the small cover (`cover_small`) and exact container pixel dimensions.
+ * 100% Local-First high-performance artwork thumbnail with exact pixel downsampling
+ * and generative fallback when a local track has no embedded cover art.
  */
 @Composable
 fun TrackArtworkThumbnail(
@@ -39,25 +38,23 @@ fun TrackArtworkThumbnail(
     secondaryBorderColor: Color? = null
 ) {
     val targetPx = with(LocalDensity.current) { size.roundToPx().coerceIn(96, 600) }
-    val resolvedSmallUrl = remember(artworkUri, trackId, artist) {
-        OnlineMusicRepository.getSmallCoverUrlForTrack(
-            trackId = trackId.orEmpty(),
-            fallbackUrl = artworkUri,
-            artistName = artist.orEmpty()
-        )
+    val localArtUrl = remember(artworkUri) {
+        artworkUri?.trim()?.takeIf {
+            it.isNotBlank() && !it.startsWith("http://", ignoreCase = true) && !it.startsWith("https://", ignoreCase = true)
+        }.orEmpty()
     }
 
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
-            .background(Color(0xFF161626)),
+            .background(Color(0xFF161A22)),
         contentAlignment = Alignment.Center
     ) {
-        if (resolvedSmallUrl.isNotBlank()) {
+        if (localArtUrl.isNotBlank()) {
             val imageRequest = rememberAuraCoverRequest(
-                trackId = trackId ?: title ?: resolvedSmallUrl,
-                coverUrl = resolvedSmallUrl,
+                trackId = trackId ?: title ?: localArtUrl,
+                coverUrl = localArtUrl,
                 isLarge = false,
                 targetWidthPx = targetPx,
                 targetHeightPx = targetPx

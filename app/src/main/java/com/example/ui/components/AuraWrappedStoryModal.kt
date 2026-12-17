@@ -93,7 +93,6 @@ import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
-import com.example.OnlineMusicRepository
 import com.example.audio.AmbientPalette
 import com.example.data.model.AppLanguage
 import com.example.data.model.ListeningTimeSlot
@@ -1745,9 +1744,19 @@ private object WrappedSlideBitmapExporter {
 
                     // Artist Portrait if cached
                     val artUri = topArtist?.artworkUri ?: stats.topSongs.firstOrNull()?.artworkUri
-                    val artBmp = artUri?.let {
-                        OnlineMusicRepository.getCachedCoverBitmap(it)
-                            ?: OnlineMusicRepository.loadCoverBitmapBlocking(it)
+                    val artBmp = artUri?.takeIf { it.isNotBlank() && !it.startsWith("http", ignoreCase = true) }?.let { uriStr ->
+                        try {
+                            val parsed = android.net.Uri.parse(uriStr)
+                            if (parsed.scheme == "content" || parsed.scheme == "file") {
+                                context.contentResolver.openInputStream(parsed)?.use { stream ->
+                                    android.graphics.BitmapFactory.decodeStream(stream)
+                                }
+                            } else {
+                                android.graphics.BitmapFactory.decodeFile(uriStr)
+                            }
+                        } catch (_: Exception) {
+                            null
+                        }
                     }
                     val cx = 480f
                     val cy = 760f
