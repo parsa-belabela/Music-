@@ -172,14 +172,15 @@ fun MainScreen(
         BoxWithConstraints(
             modifier = modifier
                 .fillMaxSize()
-                .background(palette.richBlack)
+                .background(Color.Black)
         ) {
             val isExpandedScreen = maxWidth >= 720.dp
 
-            // Living Cover-Derived Ambient Aurora Backdrop behind ALL tabs (Home, Search, Library, Playlists, Wrapped, Settings)
+            // Pure clean OLED black background across all main screens
             AuraAmbientBackground(
                 palette = palette,
-                intensity = 0.88f,
+                isActive = false,
+                intensity = 0f,
                 showSilkWaves = false,
                 modifier = Modifier.fillMaxSize()
             )
@@ -206,49 +207,61 @@ fun MainScreen(
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     bottomBar = {
                         if (!isNowPlayingExpanded) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            colorStops = arrayOf(
-                                                0.0f to Color.Transparent,
-                                                0.55f to palette.richBlack.copy(alpha = 0.56f),
-                                                1.0f to palette.richBlack.copy(alpha = 0.86f)
+                            Box(
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                // Smooth pure-black atmospheric dissolve behind Mini-Player & Bottom Dock
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colorStops = arrayOf(
+                                                    0.00f to Color.Transparent,
+                                                    0.24f to Color.Black.copy(alpha = 0.62f),
+                                                    0.56f to Color.Black.copy(alpha = 0.88f),
+                                                    1.00f to Color.Black
+                                                )
                                             )
                                         )
-                                    )
-                                    .navigationBarsPadding()
-                                    .padding(bottom = 8.dp)
-                            ) {
-                                // Floating Liquid Glass Mini-Player Pill
-                                if (playbackState.currentTrack != null) {
-                                    MiniPlayer(
-                                        playbackState = playbackState,
-                                        palette = palette,
-                                        onTogglePlay = { viewModel.togglePlayPause() },
-                                        onNext = { viewModel.nextTrack() },
-                                        onPrevious = { viewModel.previousTrack() },
-                                        onExpandNowPlaying = { viewModel.isNowPlayingExpanded.value = true },
-                                        connectedDevice = connectedDevice,
-                                        analysisDataProvider = { viewModel.analysisData.value },
-                                        currentPositionProvider = { viewModel.currentPositionMs.value },
-                                        onSeekTo = { viewModel.seekTo(it) }
-                                    )
-                                }
+                                )
 
-                                // 6-Tab Floating Liquid Glass Navigation Dock matching Screenshots 2 & 4
-                                if (!isExpandedScreen) {
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    LiquidGlassFloatingBottomChrome(
-                                        currentTab = currentTab,
-                                        lang = lang,
-                                        palette = palette,
-                                        onSelectTab = { tab ->
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            navigateToTab(tab)
-                                        }
-                                    )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .navigationBarsPadding()
+                                        .padding(top = 12.dp, bottom = 8.dp)
+                                ) {
+                                    // Floating iOS Frosted Liquid Glass Mini-Player Pill
+                                    if (playbackState.currentTrack != null) {
+                                        MiniPlayer(
+                                            playbackState = playbackState,
+                                            palette = palette,
+                                            onTogglePlay = { viewModel.togglePlayPause() },
+                                            onNext = { viewModel.nextTrack() },
+                                            onPrevious = { viewModel.previousTrack() },
+                                            onExpandNowPlaying = { viewModel.isNowPlayingExpanded.value = true },
+                                            connectedDevice = connectedDevice,
+                                            analysisDataProvider = { viewModel.analysisData.value },
+                                            currentPositionProvider = { viewModel.currentPositionMs.value },
+                                            onSeekTo = { viewModel.seekTo(it) }
+                                        )
+                                    }
+
+                                    // 6-Tab Floating iOS Frosted Liquid Glass Bottom Dock
+                                    if (!isExpandedScreen) {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        LiquidGlassFloatingBottomChrome(
+                                            currentTab = currentTab,
+                                            lang = lang,
+                                            palette = palette,
+                                            hasActiveTrack = playbackState.currentTrack != null,
+                                            onSelectTab = { tab ->
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                navigateToTab(tab)
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -450,17 +463,17 @@ fun MainScreen(
                         }
                     }
 
-                    // Fluid Spring Expand/Collapse Transition for Full NowPlayingScreen
+                    // Silky-Soft iOS Sheet Expand/Collapse Transition for Full NowPlayingScreen
                     AnimatedVisibility(
                         visible = isNowPlayingExpanded && playbackState.currentTrack != null,
                         enter = slideInVertically(
                             initialOffsetY = { it },
-                            animationSpec = LiquidMotion.fluid()
-                        ) + fadeIn(tween(240)),
+                            animationSpec = LiquidMotion.iosSheet()
+                        ) + fadeIn(tween(220)),
                         exit = slideOutVertically(
                             targetOffsetY = { it },
-                            animationSpec = LiquidMotion.fluid()
-                        ) + fadeOut(tween(200))
+                            animationSpec = LiquidMotion.iosSheet()
+                        ) + fadeOut(tween(180))
                     ) {
                         NowPlayingScreen(
                             playbackState = playbackState,
@@ -772,28 +785,38 @@ private fun LiquidGlassFloatingBottomChrome(
     currentTab: MainTab,
     lang: AppLanguage,
     palette: com.example.audio.AmbientPalette,
+    hasActiveTrack: Boolean = false,
     onSelectTab: (MainTab) -> Unit
 ) {
     val selectedPillIndex = primaryGlassTabs.indexOfFirst { it.tab == currentTab }.coerceAtLeast(0)
+    val dockShape = RoundedCornerShape(31.dp)
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
             .height(62.dp)
-            .shadow(
-                elevation = 20.dp,
-                shape = RoundedCornerShape(31.dp),
-                ambientColor = Color.Black.copy(alpha = 0.60f),
-                spotColor = Color.Black.copy(alpha = 0.70f)
+            .clip(dockShape)
+            // Clean neutral dark iOS frosted acrylic capsule
+            .background(Color(0xFF13151A).copy(alpha = 0.92f))
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.11f),
+                        Color.White.copy(alpha = 0.03f),
+                        Color.Black.copy(alpha = 0.14f)
+                    )
+                )
             )
-            .liquidGlass(
-                shape = RoundedCornerShape(31.dp),
-                thickness = GlassThickness.REGULAR,
-                tintColor = palette.dominantDark,
-                tintAlpha = 0.34f,
-                borderWidth = 1.dp,
-                accentColor = Color.White.copy(alpha = 0.36f)
+            .border(
+                width = 0.9.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.30f),
+                        Color.White.copy(alpha = 0.10f)
+                    )
+                ),
+                shape = dockShape
             )
             .padding(horizontal = 4.dp, vertical = 3.dp)
             .testTag("main_navigation_bar")
@@ -806,7 +829,7 @@ private fun LiquidGlassFloatingBottomChrome(
             label = "sixTabGlassOffset"
         )
 
-        // Glowing Frosted Liquid Glass Lens on the active tab
+        // Clean Neutral Frosted Glass Lens on the active tab
         Box(
             modifier = Modifier
                 .offset(x = indicatorOffset)
@@ -816,18 +839,17 @@ private fun LiquidGlassFloatingBottomChrome(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color.White.copy(alpha = 0.28f),
-                            palette.vibrantAccent.copy(alpha = 0.14f),
+                            Color.White.copy(alpha = 0.22f),
                             Color.White.copy(alpha = 0.10f)
                         )
                     )
                 )
                 .border(
-                    width = 1.dp,
+                    width = 0.9.dp,
                     brush = Brush.verticalGradient(
                         listOf(
-                            Color.White.copy(alpha = 0.56f),
-                            Color.White.copy(alpha = 0.16f)
+                            Color.White.copy(alpha = 0.42f),
+                            Color.White.copy(alpha = 0.14f)
                         )
                     ),
                     shape = RoundedCornerShape(28.dp)
@@ -847,8 +869,7 @@ private fun LiquidGlassFloatingBottomChrome(
 
                 LaunchedEffect(selected, bounceTick) {
                     if (selected) {
-                        bounceScale.snapTo(0.88f)
-                        bounceScale.animateTo(1.08f, animationSpec = LiquidMotion.iosTap())
+                        bounceScale.animateTo(0.92f, animationSpec = tween(70))
                         bounceScale.animateTo(1.0f, animationSpec = LiquidMotion.iosPill())
                     } else {
                         bounceScale.animateTo(1.0f, animationSpec = LiquidMotion.iosTap())

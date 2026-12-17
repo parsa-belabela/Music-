@@ -969,10 +969,10 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun toggleShuffle() {
-        val nextMode = when (_playbackState.value.shuffleMode) {
-            ShuffleMode.OFF -> ShuffleMode.SHUFFLE
-            ShuffleMode.SHUFFLE -> ShuffleMode.INTELLIGENT
-            ShuffleMode.INTELLIGENT -> ShuffleMode.OFF
+        val nextMode = if (_playbackState.value.shuffleMode == ShuffleMode.OFF) {
+            ShuffleMode.SHUFFLE
+        } else {
+            ShuffleMode.OFF
         }
         setShuffleMode(nextMode)
     }

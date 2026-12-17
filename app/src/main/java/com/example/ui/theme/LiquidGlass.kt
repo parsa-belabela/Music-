@@ -39,38 +39,38 @@ object LiquidMotion {
     val iosGlowEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
     fun <T> iosTap(): SpringSpec<T> = spring(
-        dampingRatio = 0.78f,
+        dampingRatio = 0.85f,
         stiffness = 400f
     )
 
     fun <T> iosSheet(): SpringSpec<T> = spring(
-        dampingRatio = 0.84f,
-        stiffness = 340f
+        dampingRatio = 0.90f,
+        stiffness = 320f
     )
 
     fun <T> iosPill(): SpringSpec<T> = spring(
-        dampingRatio = 0.80f,
-        stiffness = 380f
+        dampingRatio = 0.88f,
+        stiffness = 360f
     )
 
     fun <T> snappy(): SpringSpec<T> = spring(
-        dampingRatio = 0.78f,
-        stiffness = 400f
+        dampingRatio = 0.86f,
+        stiffness = 420f
     )
 
     fun <T> fluid(): SpringSpec<T> = spring(
-        dampingRatio = 0.82f,
+        dampingRatio = 0.90f,
         stiffness = 340f
     )
 
     fun <T> bouncy(): SpringSpec<T> = spring(
-        dampingRatio = 0.72f,
+        dampingRatio = 0.76f,
         stiffness = 380f
     )
 
     fun <T> gentle(): SpringSpec<T> = spring(
-        dampingRatio = 0.88f,
-        stiffness = 240f
+        dampingRatio = 0.92f,
+        stiffness = 280f
     )
 }
 
@@ -304,22 +304,22 @@ fun Modifier.liquidGlass(
     secondaryAccent: Color = Color.White
 ): Modifier = composed {
     val topAlpha = when (thickness) {
-        GlassThickness.THIN -> 0.20f
-        GlassThickness.REGULAR -> 0.28f
-        GlassThickness.THICK -> 0.46f
+        GlassThickness.THIN -> 0.13f
+        GlassThickness.REGULAR -> 0.18f
+        GlassThickness.THICK -> 0.32f
     }
     val bottomAlpha = when (thickness) {
-        GlassThickness.THIN -> 0.14f
-        GlassThickness.REGULAR -> 0.24f
-        GlassThickness.THICK -> 0.52f
+        GlassThickness.THIN -> 0.20f
+        GlassThickness.REGULAR -> 0.34f
+        GlassThickness.THICK -> 0.62f
     }
 
-    val baseTop = Color(0xFFD6E4E8)
-    val baseBottom = Color(0xFF0A141A)
+    val baseTop = Color(0xFFE6E8EE)
+    val baseBottom = Color(0xFF101216)
 
     val resolvedTop = remember(tintColor, tintAlpha, topAlpha) {
         val mixed = if (tintColor != Color.Transparent && tintColor != Color.Unspecified && tintAlpha > 0.01f) {
-            lerp(baseTop, tintColor.copy(alpha = 1f), (tintAlpha * 0.60f).coerceIn(0.06f, 0.38f))
+            lerp(baseTop, tintColor.copy(alpha = 1f), (tintAlpha * 0.25f).coerceIn(0.03f, 0.18f))
         } else {
             baseTop
         }
@@ -328,7 +328,7 @@ fun Modifier.liquidGlass(
 
     val resolvedBottom = remember(tintColor, tintAlpha, bottomAlpha) {
         val mixed = if (tintColor != Color.Transparent && tintColor != Color.Unspecified && tintAlpha > 0.01f) {
-            lerp(baseBottom, tintColor.copy(alpha = 1f), (tintAlpha * 0.35f).coerceIn(0.04f, 0.24f))
+            lerp(baseBottom, tintColor.copy(alpha = 1f), (tintAlpha * 0.20f).coerceIn(0.02f, 0.14f))
         } else {
             baseBottom
         }
@@ -336,17 +336,13 @@ fun Modifier.liquidGlass(
     }
 
     val specularStrength = when (thickness) {
-        GlassThickness.THIN -> 0.30f
-        GlassThickness.REGULAR -> 0.40f
-        GlassThickness.THICK -> 0.48f
+        GlassThickness.THIN -> 0.24f
+        GlassThickness.REGULAR -> 0.32f
+        GlassThickness.THICK -> 0.40f
     }
 
     val chromaticEdge = remember(accentColor) {
-        if (accentColor != Color.Transparent && accentColor != Color.Unspecified) {
-            accentColor.copy(alpha = 0.26f)
-        } else {
-            Color.White.copy(alpha = 0.22f)
-        }
+        Color.White.copy(alpha = 0.18f)
     }
 
     this

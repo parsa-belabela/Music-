@@ -69,6 +69,7 @@ import com.example.ui.components.*
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 enum class NowPlayingCenterView {
     ARTWORK_AND_HALO,
@@ -138,6 +139,7 @@ fun NowPlayingScreen(
     val track = playbackState.currentTrack ?: return
     val isFa = appSettings.language == AppLanguage.PERSIAN
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) { LikedTracksStore.ensureInitialized(context) }
     val likedPlaylistTracks by LikedTracksStore.likedTracksFlow.collectAsState()
@@ -224,19 +226,6 @@ fun NowPlayingScreen(
         animationSpec = LiquidMotion.fluid(),
         label = "npArtworkScale"
     )
-
-    // Determine active & next synced lyric preview lines for the bottom dock
-    val activeLyricIndex = remember(currentLyrics, displayPositionMs) {
-        if (currentLyrics.isEmpty()) -1
-        else {
-            val idx = currentLyrics.indexOfLast { it.timestampMs <= displayPositionMs + 150L }
-            if (idx >= 0) idx else 0
-        }
-    }
-    val previewLine1 = currentLyrics.getOrNull(activeLyricIndex)?.text
-        ?: if (isFa) "در حال جستجوی متن آهنگ..." else "Synced lyrics ready..."
-    val previewLine2 = currentLyrics.getOrNull(activeLyricIndex + 1)?.text
-        ?: if (currentLyrics.isEmpty()) (if (isFa) "برای مشاهده کامل ضربه بزنید" else "Tap expand for full lyrics") else ""
 
     // Determine Next Up track from active queue
     val nextUpTrack = remember(playbackState.queue, playbackState.queueIndex, track.id) {
@@ -751,6 +740,17 @@ fun NowPlayingScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             // Top Transport Row: Shuffle | Prev | [Crown Play/Pause Orb] | Next | Repeat
+                            // Dedicated crisp 120Hz Animatable micro-animations for every control
+                            val shuffleScale = remember { Animatable(1f) }
+                            val shuffleRotation = remember { Animatable(0f) }
+                            val prevNudgeX = remember { Animatable(0f) }
+                            val prevScale = remember { Animatable(1f) }
+                            val playOrbScale = remember { Animatable(1f) }
+                            val nextNudgeX = remember { Animatable(0f) }
+                            val nextScale = remember { Animatable(1f) }
+                            val repeatScale = remember { Animatable(1f) }
+                            val repeatRotation = remember { Animatable(0f) }
+
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -758,66 +758,111 @@ fun NowPlayingScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                // Shuffle
+                                // 1. Shuffle (1-tap toggle ON/OFF with silky-soft tilt + active dot)
                                 val shuffleActive = playbackState.shuffleMode != ShuffleMode.OFF
+                                val shuffleTint by animateColorAsState(
+                                    targetValue = if (shuffleActive) Color.White else Color.White.copy(alpha = 0.56f),
+                                    animationSpec = tween(220),
+                                    label = "npShuffleTint"
+                                )
                                 IconButton(
                                     onClick = {
                                         triggerHaptic()
                                         onToggleShuffle()
+                                        scope.launch {
+                                            launch {
+                                                shuffleScale.animateTo(0.86f, tween(80))
+                                                shuffleScale.animateTo(1f, LiquidMotion.bouncy())
+                                            }
+                                            shuffleRotation.animateTo(-10f, tween(80))
+                                            shuffleRotation.animateTo(0f, LiquidMotion.fluid())
+                                        }
                                     },
                                     modifier = Modifier.testTag("np_shuffle_button")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Shuffle,
-                                        contentDescription = "Shuffle",
-                                        tint = if (shuffleActive) Color.White else Color.White.copy(alpha = 0.58f),
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Shuffle,
+                                            contentDescription = "Shuffle",
+                                            tint = shuffleTint,
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .graphicsLayer {
+                                                    scaleX = shuffleScale.value
+                                                    scaleY = shuffleScale.value
+                                                    rotationZ = shuffleRotation.value
+                                                }
+                                        )
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(4.5.dp)
+                                                .graphicsLayer {
+                                                    alpha = if (shuffleActive) 1f else 0f
+                                                }
+                                                .clip(CircleShape)
+                                                .background(Color.White)
+                                        )
+                                    }
                                 }
 
-                                // Previous
+                                // 2. Previous (silky-soft glide left)
                                 IconButton(
                                     onClick = {
                                         triggerHaptic()
                                         onPrevious()
+                                        scope.launch {
+                                            launch {
+                                                prevNudgeX.animateTo(-7f, tween(80))
+                                                prevNudgeX.animateTo(0f, LiquidMotion.fluid())
+                                            }
+                                            prevScale.animateTo(0.90f, tween(80))
+                                            prevScale.animateTo(1f, LiquidMotion.fluid())
+                                        }
                                     },
-                                    modifier = Modifier
-                                        .iosTouchFlex(pressedScale = 0.90f)
-                                        .testTag("np_previous_button")
+                                    modifier = Modifier.testTag("np_previous_button")
                                 ) {
-                                    AppleRewindIcon(
-                                        tint = Color.White,
-                                        size = 28.dp
-                                    )
+                                    Box(
+                                        modifier = Modifier.graphicsLayer {
+                                            translationX = prevNudgeX.value
+                                            scaleX = prevScale.value
+                                            scaleY = prevScale.value
+                                        }
+                                    ) {
+                                        AppleRewindIcon(
+                                            tint = Color.White,
+                                            size = 28.dp
+                                        )
+                                    }
                                 }
 
-                                // Glowing Crown Play / Pause Liquid Glass Orb
+                                // 3. Crown Play / Pause Liquid Glass Orb (velvety organic press)
                                 Box(
                                     modifier = Modifier
                                         .size(66.dp)
-                                        .iosTouchFlex(pressedScale = 0.92f, glowColor = Color.White, glowAlpha = 0.35f)
-                                        .shadow(
-                                            elevation = 16.dp,
-                                            shape = CircleShape,
-                                            ambientColor = Color.Black.copy(alpha = 0.45f),
-                                            spotColor = palette.vibrantAccent.copy(alpha = 0.45f)
-                                        )
+                                        .graphicsLayer {
+                                            scaleX = playOrbScale.value
+                                            scaleY = playOrbScale.value
+                                        }
                                         .clip(CircleShape)
                                         .background(
                                             Brush.radialGradient(
                                                 colors = listOf(
-                                                    Color.White.copy(alpha = 0.34f),
-                                                    palette.vibrantAccent.copy(alpha = 0.24f),
-                                                    Color.White.copy(alpha = 0.14f)
+                                                    Color.White.copy(alpha = 0.28f),
+                                                    Color.White.copy(alpha = 0.14f),
+                                                    Color.White.copy(alpha = 0.08f)
                                                 )
                                             )
                                         )
                                         .border(
-                                            width = 1.2.dp,
+                                            width = 1.dp,
                                             brush = Brush.verticalGradient(
                                                 listOf(
-                                                    Color.White.copy(alpha = 0.72f),
-                                                    Color.White.copy(alpha = 0.20f)
+                                                    Color.White.copy(alpha = 0.56f),
+                                                    Color.White.copy(alpha = 0.16f)
                                                 )
                                             ),
                                             shape = CircleShape
@@ -828,6 +873,10 @@ fun NowPlayingScreen(
                                         ) {
                                             triggerHaptic()
                                             onTogglePlay()
+                                            scope.launch {
+                                                playOrbScale.animateTo(0.89f, tween(85))
+                                                playOrbScale.animateTo(1f, LiquidMotion.bouncy())
+                                            }
                                         }
                                         .testTag("np_play_pause_button"),
                                     contentAlignment = Alignment.Center
@@ -839,41 +888,90 @@ fun NowPlayingScreen(
                                     )
                                 }
 
-                                // Next
+                                // 4. Next (silky-soft glide right)
                                 IconButton(
                                     onClick = {
                                         triggerHaptic()
                                         onNext()
+                                        scope.launch {
+                                            launch {
+                                                nextNudgeX.animateTo(7f, tween(80))
+                                                nextNudgeX.animateTo(0f, LiquidMotion.fluid())
+                                            }
+                                            nextScale.animateTo(0.90f, tween(80))
+                                            nextScale.animateTo(1f, LiquidMotion.fluid())
+                                        }
                                     },
-                                    modifier = Modifier
-                                        .iosTouchFlex(pressedScale = 0.90f)
-                                        .testTag("np_next_button")
+                                    modifier = Modifier.testTag("np_next_button")
                                 ) {
-                                    AppleFastForwardIcon(
-                                        tint = Color.White,
-                                        size = 28.dp
-                                    )
+                                    Box(
+                                        modifier = Modifier.graphicsLayer {
+                                            translationX = nextNudgeX.value
+                                            scaleX = nextScale.value
+                                            scaleY = nextScale.value
+                                        }
+                                    ) {
+                                        AppleFastForwardIcon(
+                                            tint = Color.White,
+                                            size = 28.dp
+                                        )
+                                    }
                                 }
 
-                                // Repeat
+                                // 5. Repeat (smooth unhurried 360° spin + active dot)
                                 val repeatActive = playbackState.repeatMode != PlaybackRepeatMode.OFF
+                                val repeatTint by animateColorAsState(
+                                    targetValue = if (repeatActive) Color.White else Color.White.copy(alpha = 0.56f),
+                                    animationSpec = tween(220),
+                                    label = "npRepeatTint"
+                                )
                                 IconButton(
                                     onClick = {
                                         triggerHaptic()
                                         onCycleRepeat()
+                                        scope.launch {
+                                            launch {
+                                                repeatScale.animateTo(0.88f, tween(85))
+                                                repeatScale.animateTo(1f, LiquidMotion.bouncy())
+                                            }
+                                            repeatRotation.snapTo(0f)
+                                            repeatRotation.animateTo(360f, tween(380, easing = FastOutSlowInEasing))
+                                            repeatRotation.snapTo(0f)
+                                        }
                                     },
                                     modifier = Modifier.testTag("np_repeat_button")
                                 ) {
-                                    Icon(
-                                        imageVector = if (playbackState.repeatMode == PlaybackRepeatMode.ONE) {
-                                            Icons.Rounded.RepeatOne
-                                        } else {
-                                            Icons.Rounded.Repeat
-                                        },
-                                        contentDescription = "Repeat",
-                                        tint = if (repeatActive) Color.White else Color.White.copy(alpha = 0.58f),
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (playbackState.repeatMode == PlaybackRepeatMode.ONE) {
+                                                Icons.Rounded.RepeatOne
+                                            } else {
+                                                Icons.Rounded.Repeat
+                                            },
+                                            contentDescription = "Repeat",
+                                            tint = repeatTint,
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .graphicsLayer {
+                                                    scaleX = repeatScale.value
+                                                    scaleY = repeatScale.value
+                                                    rotationZ = repeatRotation.value
+                                                }
+                                        )
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(4.5.dp)
+                                                .graphicsLayer {
+                                                    alpha = if (repeatActive) 1f else 0f
+                                                }
+                                                .clip(CircleShape)
+                                                .background(Color.White)
+                                        )
+                                    }
                                 }
                             }
 
@@ -922,8 +1020,10 @@ fun NowPlayingScreen(
 
                     Spacer(modifier = Modifier.weight(0.55f))
 
-                    // --- BOTTOM FROSTED GLASS DOCK: Split Lyrics Preview (Left) & Next Up Card (Right) ---
+                    // --- BOTTOM FROSTED GLASS DOCK: Clean Separate Lyrics + Share Card (Left) & Queue + Instant-Skip Next Up (Right) ---
                     val bottomDockShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+                    val nextCardNudgeX = remember { Animatable(0f) }
+
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -931,12 +1031,12 @@ fun NowPlayingScreen(
                                 shape = bottomDockShape,
                                 thickness = GlassThickness.REGULAR,
                                 tintColor = palette.dominantDark,
-                                tintAlpha = 0.42f,
+                                tintAlpha = 0.50f,
                                 borderWidth = 1.dp,
-                                accentColor = Color.White.copy(alpha = 0.32f)
+                                accentColor = Color.White.copy(alpha = 0.34f)
                             )
                             .navigationBarsPadding()
-                            .padding(horizontal = 18.dp, vertical = 10.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
                             .testTag("np_bottom_glass_dock")
                     ) {
                         Column(
@@ -946,8 +1046,8 @@ fun NowPlayingScreen(
                             // Subtle top grab indicator
                             Box(
                                 modifier = Modifier
-                                    .width(38.dp)
-                                    .height(4.dp)
+                                    .width(36.dp)
+                                    .height(3.5.dp)
                                     .clip(CircleShape)
                                     .background(Color.White.copy(alpha = 0.28f))
                             )
@@ -957,107 +1057,93 @@ fun NowPlayingScreen(
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.Top
+                                verticalAlignment = Alignment.Bottom
                             ) {
-                                // LEFT: Lyrics Preview + Explicit Expand Button + Share Lyric Card Pill
+                                // LEFT: Separate Lyrics Button Card + Share Card Pill (ZERO inline lyric text clutter!)
                                 Column(
-                                    modifier = Modifier.weight(0.60f)
+                                    modifier = Modifier.weight(0.48f),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    // Dedicated Lyrics Liquid Glass Card Button -> Opens Full-Screen Synced Lyrics
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .minimumInteractiveComponentSize()
+                                            .iosTouchFlex(pressedScale = 0.95f)
+                                            .liquidGlass(
+                                                shape = RoundedCornerShape(16.dp),
+                                                thickness = GlassThickness.THIN,
+                                                tintColor = palette.mutedMid,
+                                                tintAlpha = 0.26f,
+                                                borderWidth = 0.9.dp,
+                                                accentColor = Color.White.copy(alpha = 0.34f)
+                                            )
+                                            .clickable {
+                                                triggerHaptic()
+                                                isFullScreenLyricsOpen = true
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 11.dp)
+                                            .testTag("np_expand_lyrics_button")
                                     ) {
                                         Row(
+                                            modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.FormatQuote,
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = if (isFa) "متن آهنگ" else "Lyrics",
-                                                color = Color.White,
-                                                fontFamily = if (isFa) VazirmatnFontFamily else PlusJakartaFontFamily,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 14.5.sp
-                                            )
-                                        }
-
-                                        // Explicit Expand to Full-Screen Lyrics Button
-                                        Box(
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .size(30.dp)
-                                                .iosTouchFlex(pressedScale = 0.92f)
-                                                .liquidGlass(
-                                                    shape = CircleShape,
-                                                    thickness = GlassThickness.THIN,
-                                                    borderWidth = 0.85.dp,
-                                                    accentColor = Color.White.copy(alpha = 0.32f)
-                                                )
-                                                .clickable {
-                                                    triggerHaptic()
-                                                    isFullScreenLyricsOpen = true
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(32.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(Color.White.copy(alpha = 0.14f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.FormatQuote,
+                                                        contentDescription = null,
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
                                                 }
-                                                .testTag("np_expand_lyrics_button"),
-                                            contentAlignment = Alignment.Center
-                                        ) {
+                                                Column {
+                                                    Text(
+                                                        text = if (isFa) "متن آهنگ" else "Lyrics",
+                                                        color = Color.White,
+                                                        fontFamily = if (isFa) VazirmatnFontFamily else PlusJakartaFontFamily,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 14.sp,
+                                                        maxLines = 1
+                                                    )
+                                                    Text(
+                                                        text = if (currentLyrics.isNotEmpty()) {
+                                                            if (isFa) "مشاهده همگام" else "Synced view"
+                                                        } else {
+                                                            if (isFa) "باز کردن متن" else "Open lyrics"
+                                                        },
+                                                        color = Color.White.copy(alpha = 0.62f),
+                                                        fontFamily = if (isFa) VazirmatnFontFamily else PlusJakartaFontFamily,
+                                                        fontSize = 10.5.sp,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
                                             Icon(
                                                 imageVector = Icons.Rounded.OpenInFull,
                                                 contentDescription = if (isFa) "نمایش تمام‌صفحه متن" else "Expand Lyrics",
-                                                tint = Color.White,
+                                                tint = Color.White.copy(alpha = 0.78f),
                                                 modifier = Modifier.size(15.dp)
                                             )
                                         }
                                     }
 
-                                    Spacer(modifier = Modifier.height(6.dp))
-
-                                    // 2 Live Synced Lyric Preview Lines (tapping also opens Full-Screen Lyrics)
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable {
-                                                triggerHaptic()
-                                                isFullScreenLyricsOpen = true
-                                            }
-                                            .padding(vertical = 2.dp)
-                                    ) {
-                                        Text(
-                                            text = previewLine1,
-                                            color = Color.White,
-                                            fontFamily = dualScriptFontFamily(previewLine1),
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.5.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content)
-                                        )
-                                        if (previewLine2.isNotBlank()) {
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                text = previewLine2,
-                                                color = Color.White.copy(alpha = 0.62f),
-                                                fontFamily = dualScriptFontFamily(previewLine2),
-                                                fontWeight = FontWeight.Medium,
-                                                fontSize = 13.5.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content)
-                                            )
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.height(10.dp))
-
-                                    // "Share Lyric Card" Frosted Glass Pill Button
+                                    // Clean Share Card Pill Button
                                     Row(
                                         modifier = Modifier
+                                            .fillMaxWidth()
                                             .minimumInteractiveComponentSize()
                                             .iosTouchFlex(pressedScale = 0.95f)
                                             .liquidGlass(
@@ -1070,144 +1156,188 @@ fun NowPlayingScreen(
                                                 triggerHaptic()
                                                 onShareSong(track)
                                             }
-                                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                                            .padding(horizontal = 12.dp, vertical = 9.dp)
                                             .testTag("np_share_lyric_card_button"),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.Center
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.AutoAwesomeMotion,
                                             contentDescription = null,
-                                            tint = Color.White.copy(alpha = 0.90f),
+                                            tint = Color.White.copy(alpha = 0.92f),
                                             modifier = Modifier.size(15.dp)
                                         )
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = if (isFa) "کارت متن آهنگ" else "Share Lyric Card",
+                                            text = if (isFa) "کارت اشتراک‌گذاری" else "Share Card",
                                             color = Color.White,
                                             fontFamily = if (isFa) VazirmatnFontFamily else PlusJakartaFontFamily,
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 12.sp,
-                                            maxLines = 1
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
 
-                                // RIGHT: Next Up Header + Compact Frosted Glass "Next:" Preview Card
+                                // RIGHT: Queue List Button directly ABOVE + Instant-Skip Next Up Card BELOW
                                 Column(
-                                    modifier = Modifier.weight(0.40f)
+                                    modifier = Modifier.weight(0.52f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    // Dedicated Queue List Button directly above the Next Up card -> Opens Queue Sheet
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable {
-                                                triggerHaptic()
-                                                onOpenQueue()
-                                            }
-                                            .padding(vertical = 4.dp)
-                                            .testTag("np_next_up_header"),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                                            contentDescription = null,
-                                            tint = Color.White.copy(alpha = 0.80f),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = if (isFa) "صف پخش" else "Next Up",
-                                            color = Color.White.copy(alpha = 0.85f),
-                                            fontFamily = if (isFa) VazirmatnFontFamily else PlusJakartaFontFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.sp,
-                                            maxLines = 1
-                                        )
-                                    }
-
-                                    Spacer(modifier = Modifier.height(6.dp))
-
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
+                                            .minimumInteractiveComponentSize()
                                             .iosTouchFlex(pressedScale = 0.95f)
                                             .liquidGlass(
-                                                shape = RoundedCornerShape(16.dp),
+                                                shape = RoundedCornerShape(12.dp),
                                                 thickness = GlassThickness.THIN,
-                                                tintColor = palette.mutedMid,
-                                                tintAlpha = 0.24f,
-                                                borderWidth = 0.9.dp,
+                                                borderWidth = 0.85.dp,
                                                 accentColor = Color.White.copy(alpha = 0.30f)
                                             )
                                             .clickable {
                                                 triggerHaptic()
                                                 onOpenQueue()
                                             }
-                                            .padding(10.dp)
+                                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                                            .testTag("np_next_up_header"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                                contentDescription = null,
+                                                tint = Color.White.copy(alpha = 0.92f),
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                            Text(
+                                                text = if (isFa) "لیست صف پخش" else "Queue List",
+                                                color = Color.White,
+                                                fontFamily = if (isFa) VazirmatnFontFamily else PlusJakartaFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.5.sp,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        Text(
+                                            text = "${playbackState.queue.size}",
+                                            color = Color.White.copy(alpha = 0.65f),
+                                            fontFamily = PlusJakartaFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+
+                                    // Next Up Track Card -> Tapping IMMEDIATELY skips to & plays the next track!
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .graphicsLayer {
+                                                translationX = nextCardNudgeX.value
+                                            }
+                                            .minimumInteractiveComponentSize()
+                                            .iosTouchFlex(pressedScale = 0.95f)
+                                            .liquidGlass(
+                                                shape = RoundedCornerShape(16.dp),
+                                                thickness = GlassThickness.THIN,
+                                                tintColor = palette.mutedMid,
+                                                tintAlpha = 0.28f,
+                                                borderWidth = 0.9.dp,
+                                                accentColor = Color.White.copy(alpha = 0.34f)
+                                            )
+                                            .clickable {
+                                                triggerHaptic()
+                                                if (nextUpTrack != null) {
+                                                    scope.launch {
+                                                        nextCardNudgeX.animateTo(6f, tween(80))
+                                                        nextCardNudgeX.animateTo(0f, LiquidMotion.fluid())
+                                                    }
+                                                    onNext()
+                                                } else {
+                                                    onOpenQueue()
+                                                }
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 9.dp)
                                             .testTag("np_next_up_card")
                                     ) {
-                                        Column(
+                                        Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(9.dp)
                                         ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                if (nextUpTrack != null) {
-                                                    TrackArtworkThumbnail(
-                                                        artworkUri = nextUpTrack.artworkUri,
-                                                        accentColor = palette.vibrantAccent,
-                                                        size = 38.dp,
-                                                        shape = RoundedCornerShape(9.dp),
-                                                        iconSize = 16.dp,
-                                                        title = nextUpTrack.title,
-                                                        artist = nextUpTrack.artist,
-                                                        trackId = nextUpTrack.id
-                                                    )
-                                                } else {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(38.dp)
-                                                            .clip(RoundedCornerShape(9.dp))
-                                                            .background(Color.White.copy(alpha = 0.12f)),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                                                            contentDescription = null,
-                                                            tint = Color.White.copy(alpha = 0.75f),
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    }
-                                                }
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                                    contentDescription = "Open Queue",
-                                                    tint = Color.White.copy(alpha = 0.78f),
-                                                    modifier = Modifier.size(18.dp)
+                                            if (nextUpTrack != null) {
+                                                TrackArtworkThumbnail(
+                                                    artworkUri = nextUpTrack.artworkUri,
+                                                    accentColor = palette.vibrantAccent,
+                                                    size = 40.dp,
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    iconSize = 16.dp,
+                                                    title = nextUpTrack.title,
+                                                    artist = nextUpTrack.artist,
+                                                    trackId = nextUpTrack.id
                                                 )
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(40.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(Color.White.copy(alpha = 0.12f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                                        contentDescription = null,
+                                                        tint = Color.White.copy(alpha = 0.78f),
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
                                             }
 
-                                            Column {
+                                            Column(modifier = Modifier.weight(1f)) {
                                                 Text(
-                                                    text = if (isFa) "بعدی:" else "Next:",
-                                                    color = Color.White,
+                                                    text = if (isFa) "آهنگ بعدی" else "Next Up",
+                                                    color = Color.White.copy(alpha = 0.64f),
                                                     fontFamily = if (isFa) VazirmatnFontFamily else PlusJakartaFontFamily,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 11.5.sp
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 10.sp,
+                                                    maxLines = 1
                                                 )
                                                 Text(
-                                                    text = nextUpTrack?.let { "${it.artist} - ${it.title}" }
-                                                        ?: if (isFa) "مشاهده صف" else "Open Queue",
-                                                    color = Color.White.copy(alpha = 0.72f),
+                                                    text = nextUpTrack?.title
+                                                        ?: if (isFa) "صف خالی است" else "Open Queue",
+                                                    color = Color.White,
                                                     fontFamily = dualScriptFontFamily(nextUpTrack?.title ?: "Queue"),
-                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.5.sp,
                                                     maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content)
                                                 )
+                                                if (nextUpTrack != null) {
+                                                    Text(
+                                                        text = nextUpTrack.artist,
+                                                        color = Color.White.copy(alpha = 0.68f),
+                                                        fontFamily = dualScriptFontFamily(nextUpTrack.artist),
+                                                        fontSize = 10.5.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content)
+                                                    )
+                                                }
                                             }
+
+                                            Icon(
+                                                imageVector = Icons.Rounded.SkipNext,
+                                                contentDescription = if (isFa) "پخش آهنگ بعدی" else "Play Next Track",
+                                                tint = Color.White.copy(alpha = 0.88f),
+                                                modifier = Modifier.size(20.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -1217,11 +1347,11 @@ fun NowPlayingScreen(
                 }
             }
 
-            // 3. Full-Screen Apple Music Synced Lyrics Overlay (Opened via Explicit Expand Button)
+            // 3. Full-Screen Apple Music Synced Lyrics Overlay (Silky-soft glide)
             AnimatedVisibility(
                 visible = isFullScreenLyricsOpen,
-                enter = fadeIn(tween(260)) + slideInVertically(initialOffsetY = { it / 5 }, animationSpec = LiquidMotion.fluid()),
-                exit = fadeOut(tween(200)) + slideOutVertically(targetOffsetY = { it / 5 }, animationSpec = LiquidMotion.fluid())
+                enter = fadeIn(tween(220)) + slideInVertically(initialOffsetY = { it / 5 }, animationSpec = LiquidMotion.iosSheet()),
+                exit = fadeOut(tween(180)) + slideOutVertically(targetOffsetY = { it / 5 }, animationSpec = LiquidMotion.iosSheet())
             ) {
                 Box(
                     modifier = Modifier

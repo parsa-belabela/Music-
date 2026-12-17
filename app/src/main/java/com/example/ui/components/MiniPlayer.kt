@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -95,17 +96,22 @@ fun MiniPlayer(
 
     val glowPrimary by animateColorAsState(
         targetValue = palette.vibrantAccent,
-        animationSpec = tween(600, easing = LiquidMotion.iosGlowEasing),
+        animationSpec = tween(260, easing = LiquidMotion.iosGlowEasing),
         label = "miniGlowPrimary"
     )
     val glowMid by animateColorAsState(
         targetValue = palette.mutedMid,
-        animationSpec = tween(600, easing = LiquidMotion.iosGlowEasing),
+        animationSpec = tween(260, easing = LiquidMotion.iosGlowEasing),
         label = "miniGlowMid"
+    )
+    val glowDark by animateColorAsState(
+        targetValue = palette.dominantDark,
+        animationSpec = tween(260, easing = LiquidMotion.iosGlowEasing),
+        label = "miniGlowDark"
     )
     val glowAccent by animateColorAsState(
         targetValue = palette.accent,
-        animationSpec = tween(600, easing = LiquidMotion.iosGlowEasing),
+        animationSpec = tween(260, easing = LiquidMotion.iosGlowEasing),
         label = "miniGlowAccent"
     )
 
@@ -117,18 +123,9 @@ fun MiniPlayer(
         label = "miniPlayerSwipeX"
     )
 
-    var prevKickTarget by remember { mutableFloatStateOf(0f) }
-    val prevKickX by animateFloatAsState(
-        targetValue = prevKickTarget,
-        animationSpec = LiquidMotion.iosTap(),
-        label = "miniPrevKick"
-    )
-    var nextKickTarget by remember { mutableFloatStateOf(0f) }
-    val nextKickX by animateFloatAsState(
-        targetValue = nextKickTarget,
-        animationSpec = LiquidMotion.iosTap(),
-        label = "miniNextKick"
-    )
+    val prevKickAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+    val nextKickAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+    val playBounceAnim = remember { androidx.compose.animation.core.Animatable(1f) }
 
     val pillShape = RoundedCornerShape(22.dp)
 
@@ -140,24 +137,32 @@ fun MiniPlayer(
                 .graphicsLayer {
                     translationX = animatedOffsetX
                 }
-                .shadow(
-                    elevation = 18.dp,
-                    shape = pillShape,
-                    ambientColor = Color.Black.copy(alpha = 0.55f),
-                    spotColor = glowPrimary.copy(alpha = 0.35f)
-                )
                 .iosTouchFlex(
                     pressedScale = 0.97f,
                     glowColor = Color.White,
-                    glowAlpha = 0.18f
+                    glowAlpha = 0.12f
                 )
-                .liquidGlass(
-                    shape = pillShape,
-                    thickness = GlassThickness.REGULAR,
-                    tintColor = glowMid,
-                    tintAlpha = 0.32f,
-                    borderWidth = 1.dp,
-                    accentColor = Color.White.copy(alpha = 0.42f)
+                .clip(pillShape)
+                // Clean neutral dark iOS frosted acrylic pill (zero garish color smear)
+                .background(Color(0xFF15171D).copy(alpha = 0.93f))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.10f),
+                            Color.White.copy(alpha = 0.03f),
+                            Color.Black.copy(alpha = 0.16f)
+                        )
+                    )
+                )
+                .border(
+                    width = 0.9.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.30f),
+                            Color.White.copy(alpha = 0.10f)
+                        )
+                    ),
+                    shape = pillShape
                 )
                 .pointerInput(track.id) {
                     detectHorizontalDragGestures(
@@ -286,23 +291,21 @@ fun MiniPlayer(
                         )
                     }
 
-                    // Previous button (48dp touch target)
+                    // Previous button with snappy kick-left animation (48dp touch target)
                     Box(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .size(38.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .iosTouchFlex(pressedScale = 0.90f, glowColor = Color.White, glowAlpha = 0.28f)
-                            .graphicsLayer { translationX = prevKickX }
+                            .graphicsLayer { translationX = prevKickAnim.value }
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
                             ) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 scope.launch {
-                                    prevKickTarget = -8f
-                                    delay(95L)
-                                    prevKickTarget = 0f
+                                    prevKickAnim.animateTo(-6f, animationSpec = tween(75))
+                                    prevKickAnim.animateTo(0f, animationSpec = LiquidMotion.fluid())
                                 }
                                 onPrevious()
                             }
@@ -310,34 +313,30 @@ fun MiniPlayer(
                         contentAlignment = Alignment.Center
                     ) {
                         AppleRewindIcon(
-                            tint = Color.White.copy(alpha = 0.92f),
+                            tint = Color.White.copy(alpha = 0.94f),
                             size = 20.dp
                         )
                     }
 
-                    // Play / Pause button (48dp touch target)
-                    val playInteraction = remember { MutableInteractionSource() }
-                    val playPressed by playInteraction.collectIsPressedAsState()
-                    val playScale by animateFloatAsState(
-                        targetValue = if (playPressed) 0.88f else 1f,
-                        animationSpec = LiquidMotion.iosTap(),
-                        label = "miniPlayScale"
-                    )
+                    // Play / Pause button with silky-soft cushion animation (48dp touch target)
                     Box(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .size(40.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .iosTouchFlex(pressedScale = 0.90f, glowColor = Color.White, glowAlpha = 0.30f)
                             .graphicsLayer {
-                                scaleX = playScale
-                                scaleY = playScale
+                                scaleX = playBounceAnim.value
+                                scaleY = playBounceAnim.value
                             }
                             .clickable(
-                                interactionSource = playInteraction,
+                                interactionSource = remember { MutableInteractionSource() },
                                 indication = null
                             ) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                scope.launch {
+                                    playBounceAnim.animateTo(0.88f, animationSpec = tween(75))
+                                    playBounceAnim.animateTo(1f, animationSpec = LiquidMotion.bouncy())
+                                }
                                 onTogglePlay()
                             }
                             .testTag("mini_player_play_pause"),
@@ -350,23 +349,21 @@ fun MiniPlayer(
                         )
                     }
 
-                    // Next button (48dp touch target)
+                    // Next button with silky-soft glide animation (48dp touch target)
                     Box(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .size(38.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .iosTouchFlex(pressedScale = 0.90f, glowColor = Color.White, glowAlpha = 0.28f)
-                            .graphicsLayer { translationX = nextKickX }
+                            .graphicsLayer { translationX = nextKickAnim.value }
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
                             ) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 scope.launch {
-                                    nextKickTarget = 8f
-                                    delay(95L)
-                                    nextKickTarget = 0f
+                                    nextKickAnim.animateTo(6f, animationSpec = tween(75))
+                                    nextKickAnim.animateTo(0f, animationSpec = LiquidMotion.fluid())
                                 }
                                 onNext()
                             }
@@ -374,7 +371,7 @@ fun MiniPlayer(
                         contentAlignment = Alignment.Center
                     ) {
                         AppleFastForwardIcon(
-                            tint = Color.White.copy(alpha = 0.92f),
+                            tint = Color.White.copy(alpha = 0.94f),
                             size = 20.dp
                         )
                     }
